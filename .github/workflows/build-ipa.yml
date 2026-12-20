@@ -31,17 +31,7 @@ jobs:
           VERSION="1.0.${BUILD_NUMBER}"
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=${BUILD_NUMBER}" >> "$GITHUB_ENV"
-          python3 -c '
-          import os, re
-          ver = os.environ["VERSION"]
-          num = os.environ["BUILD_NUMBER"]
-          with open("project.yml", "r", encoding="utf-8") as f:
-              text = f.read()
-          text = re.sub(r"MARKETING_VERSION:\s*\"[^\"]+\"", f"MARKETING_VERSION: \"{ver}\"", text)
-          text = re.sub(r"CURRENT_PROJECT_VERSION:\s*\"[^\"]+\"", f"CURRENT_PROJECT_VERSION: \"{num}\"", text)
-          with open("project.yml", "w", encoding="utf-8") as f:
-              f.write(text)
-          '
+          python3 Scripts/stamp_version.py "$VERSION" "$BUILD_NUMBER"
           xcodegen generate
 
       - name: Build unsigned iPadOS Release app

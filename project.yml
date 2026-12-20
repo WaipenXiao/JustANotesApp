@@ -31,8 +31,6 @@ targets:
       - path: JustANotesApp
         excludes:
           - "**/*.md"
-    info:
-      path: JustANotesApp/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.justanotesapp.ipad
