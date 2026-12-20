@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.13",
-      "versionDate": "2026-12-20T17:50:38Z",
-      "versionDescription": "Replace drifting PKToolPicker with static top Apple Liquid Glass tool bar, reposition controls under tabs, and add 2-level curved Liquid Glass Apple Pencil Pro Squeeze palette",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.13/JustANotesApp.ipa",
-      "size": 1125009,
+      "version": "1.0.14",
+      "versionDate": "2026-12-20T18:15:15Z",
+      "versionDescription": "Polish static tool bar (unclipped lifted tips, left-aligned after actions, chromatic Liquid Glass), ergonomic upper-left crescent Squeeze palette, and strip Insert Space Above from Lasso menu",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.14/JustANotesApp.ipa",
+      "size": 1144575,
       "versions": [
+        {
+          "version": "1.0.14",
+          "buildVersion": "14",
+          "date": "2026-12-20T18:15:15Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.14/JustANotesApp.ipa",
+          "size": 1144575,
+          "sha256": "0fa6eff49bc707437075461be3d05dcdea870d5e4c85842f808cd00743311649",
+          "minOSVersion": "26.0",
+          "localizedDescription": "Polish static tool bar (unclipped lifted tips, left-aligned after actions, chromatic Liquid Glass), ergonomic upper-left crescent Squeeze palette, and strip Insert Space Above from Lasso menu"
+        },
         {
           "version": "1.0.13",
           "buildVersion": "13",
