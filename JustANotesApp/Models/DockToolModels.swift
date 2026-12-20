@@ -156,12 +156,12 @@ struct DockToolSlot: Identifiable, Codable, Hashable {
     }
 
     var pickerIdentifier: String {
-        "justanotes.slot.\(id.uuidString)"
+        "justanotes.custom.\(id.uuidString)"
     }
 
     /// Converts the user's visual color into PencilKit's light-space color so that when
-    /// `PKCanvasView` & `PKToolPicker` render in `.dark` mode (OLED black paper),
-    /// white stays white and every custom hex matches 100% accurately without dark-mode inversion.
+    /// `PKCanvasView` renders in `.dark` mode (OLED black paper), white stays white
+    /// and every custom hex draws 100% accurately without dark-mode inversion.
     static func pencilKitColor(fromVisualHex hex: String, alpha: CGFloat, isDarkPaper: Bool) -> UIColor {
         let visual = UIColor(hex: hex, alpha: alpha)
         if isDarkPaper {
@@ -179,16 +179,34 @@ struct DockToolSlot: Identifiable, Codable, Hashable {
         return visual.hexString
     }
 
+    /// Real PencilKit inking tool applied to `PKCanvasView` whenever this custom slot is selected.
+    func makePKInkingTool(forDarkPaper isDarkPaper: Bool) -> PKInkingTool? {
+        guard let inkType = kind.inkType else { return nil }
+        let alpha: CGFloat = kind == .marker ? CGFloat(max(0.1, min(1.0, opacity))) : 1.0
+        let pkColor = Self.pencilKitColor(fromVisualHex: colorHex, alpha: alpha, isDarkPaper: isDarkPaper)
+        let valid = inkType.validWidthRange
+        let effectiveWidth = max(valid.lowerBound, min(valid.upperBound, width))
+        return PKInkingTool(inkType, color: pkColor, width: effectiveWidth)
+    }
+
+    /// Builds a `PKToolPickerCustomItem` for every inking slot (guarantees 100% independent colors
+    /// across multiple pens of the same type, full support in Apple Pencil Pro Squeeze, and zero
+    /// PencilKit duplicate-type/autosave bugs), while keeping native Eraser, Lasso, and Ruler items.
     func makeToolPickerItem(forDarkPaper isDarkPaper: Bool) -> PKToolPickerItem {
-        if let inkType = kind.inkType {
-            let alpha: CGFloat = kind == .marker ? CGFloat(max(0.1, min(1.0, opacity))) : 1.0
-            let pkColor = Self.pencilKitColor(fromVisualHex: colorHex, alpha: alpha, isDarkPaper: isDarkPaper)
-            return PKToolPickerInkingItem(
-                type: inkType,
-                color: pkColor,
-                width: width,
-                identifier: pickerIdentifier
+        if kind.isInking {
+            let visualColor = UIColor(hex: colorHex)
+            var config = PKToolPickerCustomItem.Configuration(
+                identifier: pickerIdentifier,
+                name: kind.displayName
             )
+            config.allowsColorSelection = false
+            config.defaultColor = visualColor
+            config.defaultWidth = width
+            let toolKind = kind
+            config.imageProvider = { _ in
+                DockToolRenderer.renderToolImage(kind: toolKind, color: visualColor)
+            }
+            return PKToolPickerCustomItem(configuration: config)
         }
 
         switch kind {
@@ -310,6 +328,19 @@ final class ToolPaletteStore {
     func deleteSlot(id: UUID) {
         guard slots.count > 1 else { return }
         slots.removeAll { $0.id == id }
+        commitChange()
+    }
+
+    func slot(forPickerIdentifier identifier: String) -> DockToolSlot? {
+        slots.first { $0.pickerIdentifier == identifier }
+    }
+
+    func applyWidthToAllInkingSlots(_ width: CGFloat) {
+        let rounded = round(width * 10) / 10
+        for idx in slots.indices where slots[idx].kind.isInking && slots[idx].kind != .marker {
+            let range = slots[idx].kind.widthRange
+            slots[idx].width = max(range.lowerBound, min(range.upperBound, rounded))
+        }
         commitChange()
     }
 

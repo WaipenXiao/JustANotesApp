@@ -1,3 +1,4 @@
+import PencilKit
 import SwiftUI
 import UIKit
 
@@ -222,6 +223,9 @@ struct ToolPaletteEditorSheet: View {
                         onSave: { updated in
                             paletteStore.updateSlot(updated)
                         },
+                        onApplyWidthToAllPens: { width in
+                            paletteStore.applyWidthToAllInkingSlots(width)
+                        },
                         onDelete: {
                             paletteStore.deleteSlot(id: slot.id)
                             editingSlotID = nil
@@ -262,10 +266,12 @@ private struct DockToolSlotEditorView: View {
     let isDarkPaper: Bool
     let canDelete: Bool
     let onSave: (DockToolSlot) -> Void
+    let onApplyWidthToAllPens: (CGFloat) -> Void
     let onDelete: () -> Void
 
     @State private var widthText: String
     @State private var palettePreference: ColorPalettePreference = .auto
+    @State private var appliedWidthFeedback = false
     @FocusState private var isWidthFocused: Bool
 
     init(
@@ -273,6 +279,7 @@ private struct DockToolSlotEditorView: View {
         isDarkPaper: Bool,
         canDelete: Bool,
         onSave: @escaping (DockToolSlot) -> Void,
+        onApplyWidthToAllPens: @escaping (CGFloat) -> Void,
         onDelete: @escaping () -> Void
     ) {
         _draft = State(initialValue: slot)
@@ -280,6 +287,7 @@ private struct DockToolSlotEditorView: View {
         self.isDarkPaper = isDarkPaper
         self.canDelete = canDelete
         self.onSave = onSave
+        self.onApplyWidthToAllPens = onApplyWidthToAllPens
         self.onDelete = onDelete
     }
 
@@ -450,6 +458,33 @@ private struct DockToolSlotEditorView: View {
                         ),
                         in: draft.kind.widthRange
                     )
+
+                    if let inkType = draft.kind.inkType, draft.width < inkType.validWidthRange.lowerBound {
+                        Text("Apple PencilKit fija un mínimo real de \(String(format: "%.1f", inkType.validWidthRange.lowerBound)) pt para \(draft.kind.displayName.lowercased()). En «Bolígrafo uniforme» sí baja hasta 0.5 pt.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if draft.kind.isInking && draft.kind != .marker {
+                        Button {
+                            commitWidthText()
+                            onApplyWidthToAllPens(draft.width)
+                            appliedWidthFeedback = true
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                appliedWidthFeedback = false
+                            }
+                        } label: {
+                            Label(
+                                appliedWidthFeedback
+                                    ? "Aplicado a todos los bolígrafos"
+                                    : "Aplicar \(String(format: "%.1f", draft.width)) pt a todos los bolígrafos",
+                                systemImage: appliedWidthFeedback ? "checkmark.circle.fill" : "wand.and.stars"
+                            )
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(appliedWidthFeedback ? Color.green : Color.primary)
+                        }
+                    }
                 }
             }
 
@@ -484,6 +519,9 @@ private struct DockToolSlotEditorView: View {
         }
         .navigationTitle(draft.kind.displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            commitWidthText()
+        }
     }
 
     private func stepWidth(by delta: CGFloat) {
