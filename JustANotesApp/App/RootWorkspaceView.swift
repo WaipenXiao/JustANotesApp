@@ -34,7 +34,8 @@ struct RootWorkspaceView: View {
                         isActive: isActive,
                         store: store,
                         commandBus: commandBus,
-                        revision: store.canvasRevision
+                        revision: store.canvasRevision,
+                        paletteRevision: commandBus.paletteStore.revision
                     )
                     .ignoresSafeArea()
                     .opacity(isActive ? 1 : 0)
@@ -119,6 +120,14 @@ struct RootWorkspaceView: View {
         }
         .onChange(of: showingPaperSettings) { _, open in
             if !open { commandBus.restorePencilResponder() }
+        }
+        .sheet(isPresented: $commandBus.showingPaletteEditor, onDismiss: {
+            commandBus.restorePencilResponder()
+        }) {
+            ToolPaletteEditorSheet(
+                paletteStore: commandBus.paletteStore,
+                isDarkPaper: store.activeNotebook?.paperConfig.isDarkBackground ?? true
+            )
         }
         .sheet(item: $commandBus.cropRequest, onDismiss: {
             commandBus.restorePencilResponder()
@@ -223,7 +232,13 @@ struct RootWorkspaceView: View {
                         .popover(isPresented: $showingPrecisePenPopover) {
                             PrecisePenPopover(
                                 commandBus: commandBus,
-                                isDarkPaper: activeNotebook.paperConfig.isDarkBackground
+                                isDarkPaper: activeNotebook.paperConfig.isDarkBackground,
+                                onOpenPaletteEditor: {
+                                    showingPrecisePenPopover = false
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                        commandBus.showingPaletteEditor = true
+                                    }
+                                }
                             )
                         }
 

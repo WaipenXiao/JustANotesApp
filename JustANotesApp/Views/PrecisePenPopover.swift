@@ -8,6 +8,7 @@ import UIKit
 struct PrecisePenPopover: View {
     @Bindable var commandBus: CanvasCommandBus
     let isDarkPaper: Bool
+    var onOpenPaletteEditor: (() -> Void)? = nil
 
     @State private var widthText: String = ""
     @State private var palettePreference: ColorPalettePreference = .auto
@@ -185,6 +186,29 @@ struct PrecisePenPopover: View {
 
             Toggle("Permitir dibujar con el dedo", isOn: $commandBus.allowFingerDrawing)
                 .font(.subheadline)
+
+            if let onOpenPaletteEditor {
+                Divider()
+
+                Button {
+                    onOpenPaletteEditor()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Personalizar paleta de Apple Pencil…")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(Color.primary)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
         .padding(18)
         .frame(width: 320)

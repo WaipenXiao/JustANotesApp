@@ -7,14 +7,14 @@
   - Pure dark OLED aesthetic (`#000000` paper default on `#1A1A1D` desk surround so page edges are unmistakable), **flat paper with NO border, NO shadow, NO rounded corners** (clean Freenotes-style sheet).
   - **No blue app accent:** `AccentColor` is pure monochrome white (`#FFFFFF`); only the user's chosen folder colors appear subtly tinted in the sidebar.
   - **Single floating Liquid Glass drop sidebar** positioned *over* the left side of the open notebook so ink strokes and paper refract behind it. Single vertical column with expandable nested folders, subfolders, and plain minimalist notebook rows (no individual glass boxes per notebook). Notebooks are created strictly from the folder sidebar (no `+` button in the top tab bar).
-  - **100% genuine Apple PencilKit UI:** Uses Apple's real **`PKToolPicker`** (always active — no toggle button) + Apple's real curved **Apple Pencil Pro Squeeze arc** + native Apple Lasso, hover shadow, barrel roll gyroscope, and double-tap.
+  - **100% genuine Apple PencilKit UI:** Uses Apple's real **`PKToolPicker(toolItems:)`** (always active — no toggle button) + Apple's real curved **Apple Pencil Pro Squeeze arc** + native Apple Lasso, hover shadow, barrel roll gyroscope, and double-tap. Fully customizable via `ToolPaletteStore` + `ToolPaletteEditorSheet` (accessible from `PrecisePenPopover` and `toolPicker.accessoryItem`): users choose exact tool types, order, unlimited multi-color/multi-width pens & highlighters, and exact 0.1pt widths.
   - **Slim Chrome-style top tab strip** for instant switching between open notebooks preserving per-tab scroll/zoom/undo state.
   - **Centered floating Liquid Glass top bar** with Undo/Redo on the left and a dead-center capsule containing: exact pen width (`±0.1` stepper + direct numeric field + 8 adaptive OLED/Light color presets + RGB picker + persisted auto-return eraser toggle defaulting to `ON`), Insert Photo (Camera / Library / Clipboard Paste), Pencil-over-Photo vs Image-Edit toggle, Paper Settings, Add Page (paginated mode only), and Export PDF.
 - **Paper & Zoom behavior:**
   - Paper sizes: **A2, A3, A4, A5** (ISO 216 pt dimensions).
   - Layout modes: **Paginated** or **Infinite Vertical** (starts at `1.5×` page height, progressively grows by `+0.75×` page height after lifting the Pencil when writing near the bottom — never a 2D whiteboard, never resized mid-stroke).
   - Configurable background color (pure OLED black default + presets + RGB) and ruled lines (enabled, color, opacity, spacing). The last created notebook's `PaperConfig` is persisted in `LibraryStore` and reused as the default when creating new notebooks.
-  - **Zoom:** Exact `100.0%` edge-to-edge screen width fit (`view.bounds.width / paperWidth`, `0pt` side gap). Uses a custom `UIPinchGestureRecognizer` (disabling `UIScrollView.pinchGestureRecognizer`) so movement is strictly vertical whenever `zoomScale <= 100%` (both during scroll AND pinch), free X+Y when `> 100%`, and a live magnetic haptic detent clicks smoothly into `100.0%` mid-pinch (`±2.5%` capture, `±6.5%` zero-jump breakaway).
+  - **Zoom:** Exact `100.0%` edge-to-edge screen width fit (`view.bounds.width / paperWidth`, `0pt` side gap). Uses a custom `UIPinchGestureRecognizer` (disabling `UIScrollView.pinchGestureRecognizer`) so movement is strictly vertical whenever `zoomScale <= 100%` (both during scroll AND pinch), free X+Y when `> 100%`, and a firm live magnetic haptic detent clicks smoothly into `100.0%` mid-pinch (`±3.2%` capture, `±9.5%` zero-jump breakaway, `0.90` rigid haptic).
 - **Storage & Export:**
   - Stored locally inside `Documents/` (`UIFileSharingEnabled = YES`, `LSSupportsOpeningDocumentsInPlace = YES`) so notebooks and exported PDFs are visible directly in Apple's **Files** app.
   - PDF export slices infinite pages cleanly into standard paper-sized PDF pages and presents `UIActivityViewController` via `IPadSharePresenter` with an explicit iPad `popoverPresentationController` anchor.
@@ -60,7 +60,8 @@ JustANotesApp/
 │   ├── PaperConfig.swift                        # PaperSize (A2-A5), LayoutMode (paginated/infiniteVertical), RuledLinesConfig
 │   ├── CanvasImageItem.swift                    # Logical frame, normalized cropRect, zIndex, asset filename
 │   ├── Notebook.swift                           # Notebook + NotePageMetadata
-│   └── ToolModels.swift                         # ColorPalettePreference + 8 curated OLED/Light color presets
+│   ├── ToolModels.swift                         # ColorPalettePreference + 8 curated OLED/Light color presets
+│   └── DockToolModels.swift                     # DockToolKind, DockToolSlot, ToolPaletteStore (persisted PKToolPicker items + dark-mode color conversion)
 ├── Storage/
 │   ├── LibraryStore.swift                       # @Observable Documents/ persistence, folders/notebooks CRUD, tabs
 │   └── PDFExporter.swift                        # Sliced multi-page PDF rendering (background, ruled lines, cropped photos, PKDrawing)
@@ -73,7 +74,8 @@ JustANotesApp/
     ├── GlassHelpers.swift                       # iPadOS 26 .glassEffect helpers (.liquidGlassCapsule / .liquidGlassCard)
     ├── SidebarView.swift                        # Giant floating Liquid Glass sidebar drop + drag & drop
     ├── TabBarView.swift                         # Slim monochrome Chrome-style open-notebook tabs
-    ├── PrecisePenPopover.swift                  # Direct numeric width + ±0.1 steppers + 8 presets + RGB + persisted auto-return eraser
+    ├── PrecisePenPopover.swift                  # Direct numeric width + ±0.1 steppers + 8 presets + RGB + persisted auto-return eraser + palette editor link
+    ├── ToolPaletteEditorSheet.swift             # Reorderable multi-pen PKToolPicker palette editor (exact colors, 0.1pt widths, duplicate, add/delete)
     ├── NewNotebookSheet.swift                   # Notebook creation sheet with live mini preview
     ├── PaperSettingsPopover.swift               # Live paper customization popover
     ├── FolderEditorSheet.swift                  # Create/edit/move folder sheets
@@ -94,3 +96,4 @@ JustANotesApp/
 9. **XcodeGen `project.yml`:** Omit the `info:` block when maintaining a custom `JustANotesApp/Info.plist` (use `INFOPLIST_FILE: JustANotesApp/Info.plist` in `settings.base` instead), otherwise XcodeGen overwrites `Info.plist`.
 10. **SwiftUI ternary `.foregroundStyle`:** Always use matching concrete types (e.g. `Color.primary : Color.secondary.opacity(0.4)`, never `.primary : .secondary.opacity(0.4)` or `.white : .secondary`).
 11. **`PKToolPicker` positioning:** Apple does not provide a public API to restrict where `PKToolPicker` floats inside a window; instead, observe `toolPickerFramesObscuredDidChange` and dynamically adjust `commandBus.toolPickerLeftBottomInset` so the floating Liquid Glass sidebar glides cleanly above Apple's minimized Pencil pill whenever it is parked on the bottom-left.
+12. **PencilKit Dark Mode Color Inversion (`PKInkingTool.convertColor`):** `PKInkingTool` and `PKToolPickerInkingItem` store colors in light-mode color space and automatically invert them when rendered on a `.dark` `PKCanvasView` / `PKToolPicker`. Always convert visual colors picked for dark OLED paper via `PKInkingTool.convertColor(visualColor, from: .dark, to: .light)` when creating tools/items, and convert back via `PKInkingTool.convertColor(ink.color, from: .light, to: .dark)` when displaying in SwiftUI UI. Also give every `PKToolPickerInkingItem` a unique `identifier` so multiple pens of the same ink type (e.g. 5 monoline pens in different colors) all appear in Apple's dock.

@@ -116,6 +116,8 @@ final class CanvasCommandBus {
     }
 
     var cropRequest: CropRequest?
+    let paletteStore = ToolPaletteStore()
+    var showingPaletteEditor: Bool = false
 
     init() {
         if UserDefaults.standard.object(forKey: Self.eraserAutoReturnKey) == nil {
@@ -184,7 +186,7 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     private let documentPaperView: DocumentPaperView
     private let photosContainerView = UIView()
     private let canvasView = JustACanvasView()
-    private let toolPicker = PKToolPicker()
+    private var toolPicker: PKToolPicker!
 
     private var photoViews: [UUID: InteractivePhotoView] = [:]
     private var selectedPhotoID: UUID?
@@ -193,7 +195,11 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     private var logicalContentSize: CGSize = CGSize(width: 595, height: 842)
     private var pageRects: [CGRect] = []
     private var isApplyingProgrammaticDrawing = false
-    private var lastNonEraserTool: PKTool = PKInkingTool(.monoline, color: .white, width: 2.4)
+    private var lastNonEraserTool: PKTool = PKInkingTool(.monoline, color: .black, width: 2.0)
+    private var lastNonEraserItemIdentifier: String?
+    private var lastBuiltPaletteRevision: Int = -1
+    private var lastBuiltIsDarkPaper: Bool?
+    private var debouncedPickerSyncWorkItem: DispatchWorkItem?
 
     private let snapHaptic = UIImpactFeedbackGenerator(style: .rigid)
     private var isCurrentlySnappedToWidth = true
@@ -301,9 +307,9 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         snapTap.numberOfTouchesRequired = 2
         canvasView.addGestureRecognizer(snapTap)
 
-        // Always-on Apple PKToolPicker (dock + Apple Pencil Pro Squeeze arc + Double-Tap!)
-        toolPicker.addObserver(canvasView)
-        toolPicker.addObserver(self)
+        // Always-on customizable Apple PKToolPicker (dock + Apple Pencil Pro Squeeze arc + Double-Tap!)
+        let initialIsDark = notebook?.paperConfig.isDarkBackground ?? true
+        rebuildToolPicker(forDarkPaper: initialIsDark)
 
         loadNotebookContent()
         syncInteractionModes()
@@ -349,7 +355,7 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
 
     // MARK: - SwiftUI Sync
 
-    func syncFromSwiftUI(notebookID: UUID, revision: Int, isActive: Bool) {
+    func syncFromSwiftUI(notebookID: UUID, revision: Int, paletteRevision: Int, isActive: Bool) {
         let becameActive = isActive && !isActiveTab
         let becameInactive = !isActive && isActiveTab
         isActiveTab = isActive
@@ -373,12 +379,17 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
             refreshLayoutAndPaperConfig()
         }
 
+        if lastBuiltPaletteRevision != paletteRevision {
+            let isDark = notebook?.paperConfig.isDarkBackground ?? true
+            rebuildToolPicker(forDarkPaper: isDark)
+        }
+
         syncInteractionModes()
 
         if becameActive {
             ensurePencilResponderActive()
         } else if becameInactive {
-            toolPicker.setVisible(false, forFirstResponder: canvasView)
+            toolPicker?.setVisible(false, forFirstResponder: canvasView)
             canvasView.resignFirstResponder()
         }
 
@@ -394,7 +405,7 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
             applyInterfaceStyle(for: nb.paperConfig)
         }
         // Always keep Apple's native PKToolPicker active!
-        toolPicker.setVisible(true, forFirstResponder: canvasView)
+        toolPicker?.setVisible(true, forFirstResponder: canvasView)
         if !canvasView.isFirstResponder {
             canvasView.becomeFirstResponder()
         }
@@ -402,6 +413,70 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         updateToolPickerSidebarClearance()
         syncToolMetadataToBus()
         refreshCommandBusState()
+    }
+
+    private func rebuildToolPicker(forDarkPaper isDark: Bool, preserveSelectionIdentifier: String? = nil) {
+        debouncedPickerSyncWorkItem?.cancel()
+        let previousSelectedID = preserveSelectionIdentifier ?? toolPicker?.selectedToolItemIdentifier
+
+        if let oldPicker = toolPicker {
+            oldPicker.setVisible(false, forFirstResponder: canvasView)
+            oldPicker.removeObserver(canvasView)
+            oldPicker.removeObserver(self)
+        }
+
+        let items = commandBus.paletteStore.makePKToolPickerItems(forDarkPaper: isDark)
+        let picker = PKToolPicker(toolItems: items)
+        picker.colorUserInterfaceStyle = isDark ? .dark : .light
+        picker.accessoryItem = UIBarButtonItem(
+            title: "Paleta",
+            image: UIImage(systemName: "slider.horizontal.3"),
+            primaryAction: UIAction { [weak self] _ in
+                self?.commandBus.showingPaletteEditor = true
+            }
+        )
+
+        if let prevID = previousSelectedID, items.contains(where: { $0.identifier == prevID }) {
+            picker.selectedToolItemIdentifier = prevID
+        } else if let first = items.first {
+            picker.selectedToolItemIdentifier = first.identifier
+        }
+
+        picker.addObserver(canvasView)
+        picker.addObserver(self)
+        self.toolPicker = picker
+        self.lastBuiltPaletteRevision = commandBus.paletteStore.revision
+        self.lastBuiltIsDarkPaper = isDark
+
+        applySelectedToolItem(from: picker)
+
+        if isActiveTab, view.window != nil {
+            picker.setVisible(true, forFirstResponder: canvasView)
+            if !canvasView.isFirstResponder {
+                canvasView.becomeFirstResponder()
+            }
+            updateToolPickerSidebarClearance()
+        }
+        canvasView.updateSelectionTapSuppression()
+        if isActiveTab {
+            syncToolMetadataToBus()
+        }
+    }
+
+    private func applySelectedToolItem(from picker: PKToolPicker) {
+        let item = picker.selectedToolItem
+        if let inkItem = item as? PKToolPickerInkingItem {
+            canvasView.tool = inkItem.inkingTool
+            lastNonEraserTool = inkItem.inkingTool
+            lastNonEraserItemIdentifier = item.identifier
+        } else if let eraserItem = item as? PKToolPickerEraserItem {
+            canvasView.tool = eraserItem.eraserTool
+        } else if item is PKToolPickerLassoItem {
+            let lasso = PKLassoTool()
+            canvasView.tool = lasso
+            lastNonEraserTool = lasso
+            lastNonEraserItemIdentifier = item.identifier
+        }
     }
 
     func syncInteractionModes() {
@@ -423,7 +498,10 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
 
         let style: UIUserInterfaceStyle = isDark ? .dark : .light
         canvasView.overrideUserInterfaceStyle = style
-        toolPicker.colorUserInterfaceStyle = style
+        toolPicker?.colorUserInterfaceStyle = style
+        if let builtDark = lastBuiltIsDarkPaper, builtDark != isDark {
+            rebuildToolPicker(forDarkPaper: isDark)
+        }
     }
 
     private func loadNotebookContent() {
@@ -653,13 +731,13 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
                 loc = pinchLastValidLocInView
             }
 
-            // Sweet-spot live magnetic detent at exact 100.0% width:
-            // - Captures cleanly when approaching within ±2.5% OR crossing 100% in a fast pinch frame
-            // - Holds firmly across ±6.5% finger travel so hitting 100% feels crisp & effortless
-            // - Releases continuously from exact 1.000 (0% jump) if user keeps pinching past ±6.5%
-            let enterThreshold: CGFloat = 0.025
-            let breakawayRatio: CGFloat = 0.065
-            let rearmDistance: CGFloat = 0.045
+            // Firm sweet-spot live magnetic detent at exact 100.0% width:
+            // - Captures cleanly when approaching within ±3.2% OR crossing 100% in a fast pinch frame
+            // - Holds with clear, tactile resistance across ±9.5% finger travel so hitting 100% feels unmistakable
+            // - Releases continuously from exact 1.000 (0% jump) once user pushes past ±9.5%
+            let enterThreshold: CGFloat = 0.032
+            let breakawayRatio: CGFloat = 0.095
+            let rearmDistance: CGFloat = 0.055
 
             let effectiveScale: CGFloat
             if pinchLockedInDetent {
@@ -698,7 +776,7 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
                     pinchDetentEntryGestureScale = gScale
                     pinchCanCaptureDetent = false
                     isCurrentlySnappedToWidth = true
-                    snapHaptic.impactOccurred(intensity: 0.72)
+                    snapHaptic.impactOccurred(intensity: 0.90)
                     effectiveScale = fit
                 } else {
                     effectiveScale = clampedRaw
@@ -838,11 +916,16 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
             }
         }
 
-        if commandBus.eraserAutoReturn && (toolPicker.selectedTool is PKEraserTool) {
+        if commandBus.eraserAutoReturn && (canvasView.tool is PKEraserTool) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
                 guard let self else { return }
-                self.toolPicker.selectedTool = self.lastNonEraserTool
+                if let prevID = self.lastNonEraserItemIdentifier,
+                   let picker = self.toolPicker,
+                   picker.toolItems.contains(where: { $0.identifier == prevID }) {
+                    picker.selectedToolItemIdentifier = prevID
+                }
                 self.canvasView.tool = self.lastNonEraserTool
+                self.canvasView.updateSelectionTapSuppression()
                 self.syncToolMetadataToBus()
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.5)
             }
@@ -852,10 +935,30 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
 
     // MARK: - PKToolPickerObserver
 
-    func toolPickerSelectedToolDidChange(_ toolPicker: PKToolPicker) {
-        let selected = toolPicker.selectedTool
-        if !(selected is PKEraserTool) {
-            lastNonEraserTool = selected
+    func toolPickerSelectedToolItemDidChange(_ toolPicker: PKToolPicker) {
+        let isDark = notebook?.paperConfig.isDarkBackground ?? true
+        let item = toolPicker.selectedToolItem
+        if let inkItem = item as? PKToolPickerInkingItem {
+            let ink = inkItem.inkingTool
+            canvasView.tool = ink
+            lastNonEraserTool = ink
+            lastNonEraserItemIdentifier = item.identifier
+            let visualHex = DockToolSlot.visualHex(fromPencilKitColor: ink.color, isDarkPaper: isDark)
+            let alpha = Double(ink.color.cgColor.alpha)
+            commandBus.paletteStore.updateSlotSilently(
+                pickerIdentifier: item.identifier,
+                colorHex: visualHex,
+                width: ink.width,
+                opacity: ink.inkType == .marker ? alpha : 1.0
+            )
+        } else if let eraserItem = item as? PKToolPickerEraserItem {
+            let eraser = eraserItem.eraserTool
+            canvasView.tool = eraser
+        } else if item is PKToolPickerLassoItem {
+            let lasso = PKLassoTool()
+            canvasView.tool = lasso
+            lastNonEraserTool = lasso
+            lastNonEraserItemIdentifier = item.identifier
         }
         canvasView.updateSelectionTapSuppression()
         if isActiveTab {
@@ -868,7 +971,7 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     }
 
     private func updateToolPickerSidebarClearance() {
-        guard isActiveTab, view.bounds.height > 100 else { return }
+        guard isActiveTab, view.bounds.height > 100, let toolPicker else { return }
         let obscured = toolPicker.frameObscured(in: view)
         if !obscured.isNull && !obscured.isEmpty && obscured.minX < 308 && obscured.maxY > view.bounds.height - 160 {
             let needed = max(0, view.bounds.height - obscured.minY + 12)
@@ -881,12 +984,13 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     }
 
     private func syncToolMetadataToBus() {
-        let tool = toolPicker.selectedTool
+        let isDark = notebook?.paperConfig.isDarkBackground ?? true
+        let tool = canvasView.tool
         if let ink = tool as? PKInkingTool {
             commandBus.currentToolIsInking = true
             commandBus.currentToolSupportsWidth = true
             commandBus.currentToolWidth = round(ink.width * 10) / 10
-            commandBus.currentToolColorHex = ink.color.hexString
+            commandBus.currentToolColorHex = DockToolSlot.visualHex(fromPencilKitColor: ink.color, isDarkPaper: isDark)
             switch ink.inkType {
             case .monoline:
                 commandBus.currentToolLabel = "Monolínea"
@@ -927,36 +1031,64 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     }
 
     func applyPreciseToolWidth(_ width: CGFloat) {
+        let isDark = notebook?.paperConfig.isDarkBackground ?? true
         let rounded = max(0.5, round(width * 10) / 10)
-        if let ink = toolPicker.selectedTool as? PKInkingTool {
+        let activeID = toolPicker?.selectedToolItemIdentifier
+
+        if let ink = canvasView.tool as? PKInkingTool {
             let updated = PKInkingTool(ink.inkType, color: ink.color, width: rounded)
-            toolPicker.selectedTool = updated
             canvasView.tool = updated
             lastNonEraserTool = updated
-        } else if let eraser = toolPicker.selectedTool as? PKEraserTool, eraser.eraserType == .bitmap {
+            if let activeID {
+                commandBus.paletteStore.updateSlotSilently(pickerIdentifier: activeID, width: rounded)
+                scheduleDebouncedPickerSync(forDarkPaper: isDark, preserveSelectionIdentifier: activeID)
+            }
+        } else if let eraser = canvasView.tool as? PKEraserTool, eraser.eraserType == .bitmap {
             let updated = PKEraserTool(.bitmap, width: rounded)
-            toolPicker.selectedTool = updated
             canvasView.tool = updated
+            if let activeID {
+                commandBus.paletteStore.updateSlotSilently(pickerIdentifier: activeID, width: rounded)
+                scheduleDebouncedPickerSync(forDarkPaper: isDark, preserveSelectionIdentifier: activeID)
+            }
         }
         syncToolMetadataToBus()
     }
 
     func applyToolColor(hex: String) {
-        let baseColor = UIColor(hex: hex)
-        if let ink = toolPicker.selectedTool as? PKInkingTool {
-            let color = ink.inkType == .marker ? baseColor.withAlphaComponent(0.45) : baseColor
-            let updated = PKInkingTool(ink.inkType, color: color, width: ink.width)
-            toolPicker.selectedTool = updated
+        let isDark = notebook?.paperConfig.isDarkBackground ?? true
+        let activeID = toolPicker?.selectedToolItemIdentifier
+
+        if let ink = canvasView.tool as? PKInkingTool {
+            let alpha: CGFloat = ink.inkType == .marker ? max(0.15, ink.color.cgColor.alpha) : 1.0
+            let pkColor = DockToolSlot.pencilKitColor(fromVisualHex: hex, alpha: alpha, isDarkPaper: isDark)
+            let updated = PKInkingTool(ink.inkType, color: pkColor, width: ink.width)
             canvasView.tool = updated
             lastNonEraserTool = updated
+            if let activeID {
+                commandBus.paletteStore.updateSlotSilently(pickerIdentifier: activeID, colorHex: hex)
+                rebuildToolPicker(forDarkPaper: isDark, preserveSelectionIdentifier: activeID)
+            }
         } else if let lastInk = lastNonEraserTool as? PKInkingTool {
-            let color = lastInk.inkType == .marker ? baseColor.withAlphaComponent(0.45) : baseColor
-            let updated = PKInkingTool(lastInk.inkType, color: color, width: lastInk.width)
-            toolPicker.selectedTool = updated
+            let alpha: CGFloat = lastInk.inkType == .marker ? max(0.15, lastInk.color.cgColor.alpha) : 1.0
+            let pkColor = DockToolSlot.pencilKitColor(fromVisualHex: hex, alpha: alpha, isDarkPaper: isDark)
+            let updated = PKInkingTool(lastInk.inkType, color: pkColor, width: lastInk.width)
             canvasView.tool = updated
             lastNonEraserTool = updated
+            if let targetID = lastNonEraserItemIdentifier {
+                commandBus.paletteStore.updateSlotSilently(pickerIdentifier: targetID, colorHex: hex)
+                rebuildToolPicker(forDarkPaper: isDark, preserveSelectionIdentifier: targetID)
+            }
         }
         syncToolMetadataToBus()
+    }
+
+    private func scheduleDebouncedPickerSync(forDarkPaper isDark: Bool, preserveSelectionIdentifier: String) {
+        debouncedPickerSyncWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.rebuildToolPicker(forDarkPaper: isDark, preserveSelectionIdentifier: preserveSelectionIdentifier)
+        }
+        debouncedPickerSyncWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
     }
 
     // MARK: - Actions
