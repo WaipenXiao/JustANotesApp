@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.5",
-      "versionDate": "2026-12-20T14:12:00Z",
-      "versionDescription": "Fix SwiftUI ternary Color vs ShapeStyle compile mismatches",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.5/JustANotesApp.ipa",
-      "size": 892699,
+      "version": "1.0.6",
+      "versionDate": "2026-12-20T15:51:27Z",
+      "versionDescription": "v4: Fix all 9 bugs (zero-delay GPU-locked zoom inside PKTiledView, strict vertical scroll <=100%, flat borderless/shadowless paper, progressive infinite growth, true 100% width + smooth pinch detent, full 44pt sidebar & toolbar hit targets, disable Select All/Insert Space menu + auto-restore Pencil Pro responder, crash-free iPad PDF share, strict photo-only mode + duplicate photo)",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.6/JustANotesApp.ipa",
+      "size": 897265,
       "versions": [
+        {
+          "version": "1.0.6",
+          "buildVersion": "6",
+          "date": "2026-12-20T15:51:27Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.6/JustANotesApp.ipa",
+          "size": 897265,
+          "sha256": "221709509716227a496eace84da480074d15a42f390480a60ac8f8cfdbeb67a2",
+          "minOSVersion": "26.0",
+          "localizedDescription": "v4: Fix all 9 bugs (zero-delay GPU-locked zoom inside PKTiledView, strict vertical scroll <=100%, flat borderless/shadowless paper, progressive infinite growth, true 100% width + smooth pinch detent, full 44pt sidebar & toolbar hit targets, disable Select All/Insert Space menu + auto-restore Pencil Pro responder, crash-free iPad PDF share, strict photo-only mode + duplicate photo)"
+        },
         {
           "version": "1.0.5",
           "buildVersion": "5",
