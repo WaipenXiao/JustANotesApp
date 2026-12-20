@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.18",
-      "versionDate": "2026-12-20T19:48:43Z",
-      "versionDescription": "Fix UIGestureRecognizerSubclass import and remove duplicate section in DockToolSlotEditorView",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.18/JustANotesApp.ipa",
-      "size": 1159045,
+      "version": "1.0.19",
+      "versionDate": "2026-12-20T20:08:32Z",
+      "versionDescription": "Fix snapped geometry stroke disappearing on lift: use real observed PKStrokePoint size, deduplicate corners, isolate ShapeHoldObserverGesture on root view, and defer drawingGestureRecognizer re-enable",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.19/JustANotesApp.ipa",
+      "size": 1161836,
       "versions": [
+        {
+          "version": "1.0.19",
+          "buildVersion": "19",
+          "date": "2026-12-20T20:08:32Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.19/JustANotesApp.ipa",
+          "size": 1161836,
+          "sha256": "782c0480e4d99123ceb6e6652665390f186ccd00d893f4110a8f464bc7ad0bb5",
+          "minOSVersion": "26.0",
+          "localizedDescription": "Fix snapped geometry stroke disappearing on lift: use real observed PKStrokePoint size, deduplicate corners, isolate ShapeHoldObserverGesture on root view, and defer drawingGestureRecognizer re-enable"
+        },
         {
           "version": "1.0.18",
           "buildVersion": "18",
