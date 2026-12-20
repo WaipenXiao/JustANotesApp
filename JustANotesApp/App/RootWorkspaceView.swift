@@ -64,6 +64,15 @@ struct RootWorkspaceView: View {
             .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isSidebarPresented)
             .zIndex(15)
 
+            // 2.5. Dimension-2 Floating Liquid Glass Per-Tool Color Sub-Selector
+            if store.activeNotebook != nil {
+                FloatingToolColorBar(
+                    commandBus: commandBus,
+                    isSidebarPresented: isSidebarPresented
+                )
+                .zIndex(20)
+            }
+
             // 3. Giant Floating Liquid Glass Sidebar Drop OVER the left side of the notebook
             if isSidebarPresented {
                 SidebarView(
@@ -122,11 +131,16 @@ struct RootWorkspaceView: View {
             if !open { commandBus.restorePencilResponder() }
         }
         .sheet(isPresented: $commandBus.showingPaletteEditor, onDismiss: {
+            commandBus.paletteEditorInitialKind = nil
             commandBus.restorePencilResponder()
         }) {
             ToolPaletteEditorSheet(
                 paletteStore: commandBus.paletteStore,
-                isDarkPaper: store.activeNotebook?.paperConfig.isDarkBackground ?? true
+                isDarkPaper: store.activeNotebook?.paperConfig.isDarkBackground ?? true,
+                initialEditingKind: commandBus.paletteEditorInitialKind,
+                onSlotPropertiesChanged: { updatedSlot in
+                    commandBus.syncActiveToolFromSlot(updatedSlot)
+                }
             )
         }
         .sheet(item: $commandBus.cropRequest, onDismiss: {
@@ -236,7 +250,7 @@ struct RootWorkspaceView: View {
                                 onOpenPaletteEditor: {
                                     showingPrecisePenPopover = false
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                        commandBus.showingPaletteEditor = true
+                                        commandBus.openPaletteEditor(for: nil)
                                     }
                                 }
                             )

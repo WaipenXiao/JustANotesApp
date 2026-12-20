@@ -93,13 +93,16 @@ final class CanvasCommandBus {
     var totalPages: Int = 1
     /// Bottom clearance needed when Apple's floating PKToolPicker pill rests in the bottom-left corner.
     var toolPickerLeftBottomInset: CGFloat = 0
+    /// Live frame of Apple's floating PKToolPicker so the 2D Liquid Glass color sub-bar tracks it seamlessly.
+    var toolPickerObscuredFrame: CGRect = .zero
 
-    var currentToolWidth: CGFloat = 2.4
+    var activeToolKind: DockToolKind = .pen
+    var currentToolWidth: CGFloat = 0.9
     var currentToolColorHex: String = "#FFFFFF"
     var currentToolIsInking: Bool = true
     var currentToolSupportsWidth: Bool = true
-    var currentToolLabel: String = "Bolígrafo"
-    var currentToolWidthRange: ClosedRange<CGFloat> = 0.5...30.0
+    var currentToolLabel: String = "Clásico"
+    var currentToolWidthRange: ClosedRange<CGFloat> = 0.5...24.0
 
     /// Persisted in UserDefaults; enabled by default!
     var eraserAutoReturn: Bool {
@@ -118,6 +121,16 @@ final class CanvasCommandBus {
     var cropRequest: CropRequest?
     let paletteStore = ToolPaletteStore()
     var showingPaletteEditor: Bool = false
+    var paletteEditorInitialKind: DockToolKind? = nil
+
+    func openPaletteEditor(for kind: DockToolKind? = nil) {
+        paletteEditorInitialKind = kind
+        showingPaletteEditor = true
+    }
+
+    func syncActiveToolFromSlot(_ slot: DockToolSlot) {
+        activeController?.applySlotPropertiesLive(slot)
+    }
 
     init() {
         if UserDefaults.standard.object(forKey: Self.eraserAutoReturnKey) == nil {
@@ -195,8 +208,9 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     private var logicalContentSize: CGSize = CGSize(width: 595, height: 842)
     private var pageRects: [CGRect] = []
     private var isApplyingProgrammaticDrawing = false
-    private var lastNonEraserTool: PKTool = PKInkingTool(.monoline, color: .black, width: 2.0)
-    private var lastNonEraserItemIdentifier: String?
+    private var isApplyingProgrammaticTool = false
+    private var lastNonEraserTool: PKTool = PKInkingTool(.pen, color: .black, width: 0.9)
+    private var lastNonEraserKind: DockToolKind = .pen
     private var lastBuiltPaletteRevision: Int = -1
     private var lastBuiltIsDarkPaper: Bool?
 
@@ -414,8 +428,8 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         refreshCommandBusState()
     }
 
-    private func rebuildToolPicker(forDarkPaper isDark: Bool, preserveSelectionIdentifier: String? = nil) {
-        let previousSelectedID = preserveSelectionIdentifier ?? toolPicker?.selectedToolItemIdentifier
+    private func rebuildToolPicker(forDarkPaper isDark: Bool, preserveSelectionKind: DockToolKind? = nil) {
+        let targetKind = preserveSelectionKind ?? commandBus.activeToolKind
 
         if let oldPicker = toolPicker {
             oldPicker.setVisible(false, forFirstResponder: canvasView)
@@ -431,12 +445,13 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
             title: "Paleta",
             image: UIImage(systemName: "slider.horizontal.3"),
             primaryAction: UIAction { [weak self] _ in
-                self?.commandBus.showingPaletteEditor = true
+                self?.commandBus.openPaletteEditor(for: nil)
             }
         )
 
-        if let prevID = previousSelectedID, items.contains(where: { $0.identifier == prevID }) {
-            picker.selectedToolItemIdentifier = prevID
+        isApplyingProgrammaticTool = true
+        if let matchingItem = findPickerItem(forKind: targetKind, in: items) {
+            picker.selectedToolItemIdentifier = matchingItem.identifier
         } else if let first = items.first {
             picker.selectedToolItemIdentifier = first.identifier
         }
@@ -447,7 +462,8 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         self.lastBuiltPaletteRevision = commandBus.paletteStore.revision
         self.lastBuiltIsDarkPaper = isDark
 
-        applySelectedToolItem(from: picker)
+        applySelectedToolItem(from: picker, enforceStoredSlot: true)
+        isApplyingProgrammaticTool = false
 
         if isActiveTab, view.window != nil {
             picker.setVisible(true, forFirstResponder: canvasView)
@@ -462,27 +478,76 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         }
     }
 
-    private func applySelectedToolItem(from picker: PKToolPicker) {
+    private func findPickerItem(forKind kind: DockToolKind, in items: [PKToolPickerItem]) -> PKToolPickerItem? {
+        for item in items {
+            if let inkItem = item as? PKToolPickerInkingItem,
+               DockToolKind.from(inkType: inkItem.inkingTool.inkType) == kind {
+                return item
+            } else if item is PKToolPickerEraserItem, kind == .eraser {
+                return item
+            } else if item is PKToolPickerLassoItem, kind == .lasso {
+                return item
+            } else if item is PKToolPickerRulerItem, kind == .ruler {
+                return item
+            }
+        }
+        return nil
+    }
+
+    private func applySelectedToolItem(from picker: PKToolPicker, enforceStoredSlot: Bool) {
         let isDark = notebook?.paperConfig.isDarkBackground ?? true
         let item = picker.selectedToolItem
-        if item is PKToolPickerCustomItem,
-           let slot = commandBus.paletteStore.slot(forPickerIdentifier: item.identifier),
-           let ink = slot.makePKInkingTool(forDarkPaper: isDark) {
-            canvasView.tool = ink
-            lastNonEraserTool = ink
-            lastNonEraserItemIdentifier = item.identifier
-        } else if let inkItem = item as? PKToolPickerInkingItem {
-            canvasView.tool = inkItem.inkingTool
-            lastNonEraserTool = inkItem.inkingTool
-            lastNonEraserItemIdentifier = item.identifier
+
+        if let inkItem = item as? PKToolPickerInkingItem {
+            let kind = DockToolKind.from(inkType: inkItem.inkingTool.inkType)
+            let switchedKind = (kind != commandBus.activeToolKind)
+            commandBus.activeToolKind = kind
+            lastNonEraserKind = kind
+
+            if (enforceStoredSlot || switchedKind),
+               let slot = commandBus.paletteStore.slot(forKind: kind),
+               let storedInk = slot.makePKInkingTool(forDarkPaper: isDark) {
+                isApplyingProgrammaticTool = true
+                picker.selectedTool = storedInk
+                canvasView.tool = storedInk
+                isApplyingProgrammaticTool = false
+                lastNonEraserTool = storedInk
+            } else {
+                // User tweaked color/width directly in Apple's dock popover on the same tool
+                let ink = inkItem.inkingTool
+                canvasView.tool = ink
+                lastNonEraserTool = ink
+                let visualHex = DockToolSlot.visualHex(fromPencilKitColor: ink.color, isDarkPaper: isDark)
+                let alpha = Double(ink.color.cgColor.alpha)
+                commandBus.paletteStore.updateSlotSilently(
+                    kind: kind,
+                    colorHex: visualHex,
+                    width: ink.width,
+                    opacity: ink.inkType == .marker ? alpha : 1.0
+                )
+            }
         } else if let eraserItem = item as? PKToolPickerEraserItem {
+            commandBus.activeToolKind = .eraser
             canvasView.tool = eraserItem.eraserTool
         } else if item is PKToolPickerLassoItem {
+            commandBus.activeToolKind = .lasso
+            lastNonEraserKind = .lasso
             let lasso = PKLassoTool()
             canvasView.tool = lasso
             lastNonEraserTool = lasso
-            lastNonEraserItemIdentifier = item.identifier
         }
+    }
+
+    func applySlotPropertiesLive(_ slot: DockToolSlot) {
+        guard slot.kind == commandBus.activeToolKind, slot.kind.isInking else { return }
+        let isDark = notebook?.paperConfig.isDarkBackground ?? true
+        guard let updated = slot.makePKInkingTool(forDarkPaper: isDark) else { return }
+        isApplyingProgrammaticTool = true
+        toolPicker?.selectedTool = updated
+        canvasView.tool = updated
+        isApplyingProgrammaticTool = false
+        lastNonEraserTool = updated
+        syncToolMetadataToBus()
     }
 
     func syncInteractionModes() {
@@ -925,12 +990,11 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         if commandBus.eraserAutoReturn && (canvasView.tool is PKEraserTool) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
                 guard let self else { return }
-                if let prevID = self.lastNonEraserItemIdentifier,
-                   let picker = self.toolPicker,
-                   picker.toolItems.contains(where: { $0.identifier == prevID }) {
-                    picker.selectedToolItemIdentifier = prevID
-                }
+                self.isApplyingProgrammaticTool = true
+                self.toolPicker?.selectedTool = self.lastNonEraserTool
                 self.canvasView.tool = self.lastNonEraserTool
+                self.commandBus.activeToolKind = self.lastNonEraserKind
+                self.isApplyingProgrammaticTool = false
                 self.canvasView.updateSelectionTapSuppression()
                 self.syncToolMetadataToBus()
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.5)
@@ -942,7 +1006,8 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     // MARK: - PKToolPickerObserver
 
     func toolPickerSelectedToolItemDidChange(_ toolPicker: PKToolPicker) {
-        applySelectedToolItem(from: toolPicker)
+        guard !isApplyingProgrammaticTool else { return }
+        applySelectedToolItem(from: toolPicker, enforceStoredSlot: false)
         canvasView.updateSelectionTapSuppression()
         if isActiveTab {
             syncToolMetadataToBus()
@@ -956,6 +1021,15 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     private func updateToolPickerSidebarClearance() {
         guard isActiveTab, view.bounds.height > 100, let toolPicker else { return }
         let obscured = toolPicker.frameObscured(in: view)
+
+        let prev = commandBus.toolPickerObscuredFrame
+        if abs(prev.minX - obscured.minX) > 1 ||
+           abs(prev.minY - obscured.minY) > 1 ||
+           abs(prev.width - obscured.width) > 1 ||
+           abs(prev.height - obscured.height) > 1 {
+            commandBus.toolPickerObscuredFrame = obscured
+        }
+
         if !obscured.isNull && !obscured.isEmpty && obscured.minX < 308 && obscured.maxY > view.bounds.height - 160 {
             let needed = max(0, view.bounds.height - obscured.minY + 12)
             if abs(commandBus.toolPickerLeftBottomInset - needed) > 2 {
@@ -968,34 +1042,30 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
 
     private func syncToolMetadataToBus() {
         let isDark = notebook?.paperConfig.isDarkBackground ?? true
-        if let activeID = toolPicker?.selectedToolItemIdentifier,
-           let slot = commandBus.paletteStore.slot(forPickerIdentifier: activeID),
-           slot.kind.isInking {
-            commandBus.currentToolIsInking = true
-            commandBus.currentToolSupportsWidth = true
-            commandBus.currentToolWidth = round(slot.width * 10) / 10
-            commandBus.currentToolColorHex = slot.colorHex
-            commandBus.currentToolLabel = slot.kind.shortName
-            commandBus.currentToolWidthRange = slot.kind.widthRange
-            return
-        }
-
         let tool = canvasView.tool
         if let ink = tool as? PKInkingTool {
+            let kind = DockToolKind.from(inkType: ink.inkType)
+            commandBus.activeToolKind = kind
             commandBus.currentToolIsInking = true
             commandBus.currentToolSupportsWidth = true
-            commandBus.currentToolWidth = round(ink.width * 10) / 10
-            commandBus.currentToolColorHex = DockToolSlot.visualHex(fromPencilKitColor: ink.color, isDarkPaper: isDark)
-            let kind = DockToolKind.from(inkType: ink.inkType)
+            if let slot = commandBus.paletteStore.slot(forKind: kind) {
+                commandBus.currentToolWidth = round(slot.width * 10) / 10
+                commandBus.currentToolColorHex = slot.colorHex
+            } else {
+                commandBus.currentToolWidth = round(ink.width * 10) / 10
+                commandBus.currentToolColorHex = DockToolSlot.visualHex(fromPencilKitColor: ink.color, isDarkPaper: isDark)
+            }
             commandBus.currentToolLabel = kind.shortName
             commandBus.currentToolWidthRange = kind.widthRange
         } else if let eraser = tool as? PKEraserTool {
+            commandBus.activeToolKind = .eraser
             commandBus.currentToolIsInking = false
             commandBus.currentToolLabel = eraser.eraserType == .bitmap ? "Goma píxel" : "Goma trazo"
             commandBus.currentToolSupportsWidth = (eraser.eraserType == .bitmap)
             commandBus.currentToolWidth = round(eraser.width * 10) / 10
             commandBus.currentToolWidthRange = 2.0...80.0
         } else {
+            commandBus.activeToolKind = .lasso
             commandBus.currentToolIsInking = false
             commandBus.currentToolSupportsWidth = false
             commandBus.currentToolLabel = "Lazo"
@@ -1006,32 +1076,59 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         let isDark = notebook?.paperConfig.isDarkBackground ?? true
         let rounded = max(0.5, round(width * 10) / 10)
 
-        if let activeID = toolPicker?.selectedToolItemIdentifier,
-           commandBus.paletteStore.slot(forPickerIdentifier: activeID)?.kind.isInking == true {
-            commandBus.paletteStore.updateSlotSilently(pickerIdentifier: activeID, width: rounded)
-            if let updatedSlot = commandBus.paletteStore.slot(forPickerIdentifier: activeID),
-               let ink = updatedSlot.makePKInkingTool(forDarkPaper: isDark) {
-                canvasView.tool = ink
-                lastNonEraserTool = ink
+        if let ink = canvasView.tool as? PKInkingTool {
+            let kind = DockToolKind.from(inkType: ink.inkType)
+            commandBus.paletteStore.updateSlotSilently(kind: kind, width: rounded)
+            let updated: PKInkingTool
+            if let slot = commandBus.paletteStore.slot(forKind: kind),
+               let slotInk = slot.makePKInkingTool(forDarkPaper: isDark) {
+                updated = slotInk
+            } else {
+                let valid = ink.inkType.validWidthRange
+                let clamped = max(valid.lowerBound, min(valid.upperBound, rounded))
+                updated = PKInkingTool(ink.inkType, color: ink.color, width: clamped)
             }
+            isApplyingProgrammaticTool = true
+            toolPicker?.selectedTool = updated
+            canvasView.tool = updated
+            isApplyingProgrammaticTool = false
+            lastNonEraserTool = updated
         } else if let eraser = canvasView.tool as? PKEraserTool, eraser.eraserType == .bitmap {
             let updated = PKEraserTool(.bitmap, width: rounded)
+            isApplyingProgrammaticTool = true
+            toolPicker?.selectedTool = updated
             canvasView.tool = updated
+            isApplyingProgrammaticTool = false
         }
         syncToolMetadataToBus()
     }
 
     func applyToolColor(hex: String) {
         let isDark = notebook?.paperConfig.isDarkBackground ?? true
-        let activeID = toolPicker?.selectedToolItemIdentifier
+        let targetKind: DockToolKind = commandBus.activeToolKind.isInking ? commandBus.activeToolKind : lastNonEraserKind
+        guard targetKind.isInking else { return }
 
-        if let activeID, commandBus.paletteStore.slot(forPickerIdentifier: activeID)?.kind.isInking == true {
-            commandBus.paletteStore.updateSlotSilently(pickerIdentifier: activeID, colorHex: hex)
-            rebuildToolPicker(forDarkPaper: isDark, preserveSelectionIdentifier: activeID)
-        } else if let targetID = lastNonEraserItemIdentifier,
-                  commandBus.paletteStore.slot(forPickerIdentifier: targetID)?.kind.isInking == true {
-            commandBus.paletteStore.updateSlotSilently(pickerIdentifier: targetID, colorHex: hex)
-            rebuildToolPicker(forDarkPaper: isDark, preserveSelectionIdentifier: targetID)
+        commandBus.paletteStore.updateSlotSilently(kind: targetKind, colorHex: hex)
+        if let slot = commandBus.paletteStore.slot(forKind: targetKind),
+           let updated = slot.makePKInkingTool(forDarkPaper: isDark, overrideColorHex: hex) {
+            isApplyingProgrammaticTool = true
+            toolPicker?.selectedTool = updated
+            canvasView.tool = updated
+            commandBus.activeToolKind = targetKind
+            isApplyingProgrammaticTool = false
+            lastNonEraserTool = updated
+            lastNonEraserKind = targetKind
+        } else if let inkType = targetKind.inkType {
+            let alpha: CGFloat = targetKind == .marker ? 0.45 : 1.0
+            let pkColor = DockToolSlot.pencilKitColor(fromVisualHex: hex, alpha: alpha, isDarkPaper: isDark)
+            let updated = PKInkingTool(inkType, color: pkColor, width: commandBus.currentToolWidth)
+            isApplyingProgrammaticTool = true
+            toolPicker?.selectedTool = updated
+            canvasView.tool = updated
+            commandBus.activeToolKind = targetKind
+            isApplyingProgrammaticTool = false
+            lastNonEraserTool = updated
+            lastNonEraserKind = targetKind
         }
         syncToolMetadataToBus()
     }
