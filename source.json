@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.2",
-      "versionDate": "2026-12-20T13:21:32Z",
-      "versionDescription": "Fix CI version stamper script and preserve custom Info.plist",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.2/JustANotesApp.ipa",
-      "size": 932346,
+      "version": "1.0.3",
+      "versionDate": "2026-12-20T13:50:26Z",
+      "versionDescription": "v2: Native PKCanvasView zoom (Retina crisp), real Apple PKToolPicker & Squeeze arc, native Liquid Glass toolbar with ±0.1 width, distinct desk backdrop, Liquid Glass sidebar & reliable folder drag-drop",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.3/JustANotesApp.ipa",
+      "size": 883273,
       "versions": [
+        {
+          "version": "1.0.3",
+          "buildVersion": "3",
+          "date": "2026-12-20T13:50:26Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.3/JustANotesApp.ipa",
+          "size": 883273,
+          "sha256": "02cdaf0cf339ec1ab34931f6ba4fe1701c9088c44c75bd26d468c722611e77d7",
+          "minOSVersion": "26.0",
+          "localizedDescription": "v2: Native PKCanvasView zoom (Retina crisp), real Apple PKToolPicker & Squeeze arc, native Liquid Glass toolbar with ±0.1 width, distinct desk backdrop, Liquid Glass sidebar & reliable folder drag-drop"
+        },
         {
           "version": "1.0.2",
           "buildVersion": "2",
