@@ -330,6 +330,9 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
     private var activeSnappedShape: SnappedShape?
     private var geometrySnapTriggerPoint: CGPoint = .zero
     private var wasAtCardinalAngle: Bool = false
+    /// Caches the actual PencilKit `PKStrokePoint.size` observed from real user strokes per tool kind+width
+    /// so snapped geometry strokes match handwriting thickness 1:1 and never render sub-pixel invisible.
+    private var observedStrokeSizes: [String: CGSize] = [:]
 
     private let snapHaptic = UIImpactFeedbackGenerator(style: .rigid)
     private var isCurrentlySnappedToWidth = true
@@ -440,9 +443,9 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
         canvasView.pinchGestureRecognizer?.isEnabled = false
         canvasView.addGestureRecognizer(customPinchGesture)
 
-        // Passive 240Hz stylus observer for Hold-to-Snap Geometry + clean pre-stroke snapshot capture
+        // Passive 240Hz stylus observer attached to `view` (isolated from canvasView gesture cancellations!)
         setupShapeHoldObserver()
-        canvasView.addGestureRecognizer(shapeHoldGesture)
+        view.addGestureRecognizer(shapeHoldGesture)
 
         // Two-finger double tap snaps back to exact 100% width
         let snapTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerDoubleTap))
@@ -1184,19 +1187,25 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
             self.isLiveAdjustingGeometry = false
             self.initialSnappedShape = nil
             self.activeSnappedShape = nil
-            self.canvasView.drawingGestureRecognizer.isEnabled = self.commandBus.drawOverPhotosMode
 
             if let inkTool = self.canvasView.tool as? PKInkingTool {
-                let stroke = finalShape.makePKStroke(ink: inkTool.ink, width: inkTool.width)
-                var strokes = self.drawingBeforeCurrentStroke.strokes
-                strokes.append(stroke)
-                let updatedDrawing = PKDrawing(strokes: strokes)
+                let pointSize = self.resolvedGeometryStrokeSize(for: inkTool)
+                let stroke = finalShape.makePKStroke(ink: inkTool.ink, pointSize: pointSize)
+                var updatedDrawing = self.drawingBeforeCurrentStroke
+                updatedDrawing.strokes.append(stroke)
                 self.isApplyingProgrammaticDrawing = true
                 self.canvasView.drawing = updatedDrawing
+                self.canvasView.setNeedsDisplay()
                 self.isApplyingProgrammaticDrawing = false
                 self.strokeCountBeforeCurrentStroke = updatedDrawing.strokes.count
                 self.recordDrawingSnapshot(updatedDrawing)
                 self.checkInfiniteExpansionAfterCommit()
+            }
+
+            // Re-enable PencilKit drawing on the next runloop tick after the lifted touch finishes
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.canvasView.drawingGestureRecognizer.isEnabled = self.commandBus.drawOverPhotosMode
             }
         }
 
@@ -1251,15 +1260,15 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
             isApplyingProgrammaticDrawing = false
         }
 
-        // Render live vector preview inside GPU-synced `documentStageView` matching exact active ink color & width
+        // Render live vector preview inside GPU-synced `documentStageView` matching exact active ink color & real stroke width
         let slot = commandBus.paletteStore.slot(forKind: commandBus.activeToolKind)
         let alpha: CGFloat = (slot?.kind == .marker) ? CGFloat(slot?.opacity ?? 0.45) : 1.0
         let visualColor = UIColor(hex: commandBus.currentToolColorHex, alpha: alpha)
         let previewWidth: CGFloat
         if let ink = canvasView.tool as? PKInkingTool {
-            previewWidth = max(1.0, ink.width)
+            previewWidth = resolvedGeometryStrokeSize(for: ink).width
         } else {
-            previewWidth = max(1.0, commandBus.currentToolWidth)
+            previewWidth = max(2.6, commandBus.currentToolWidth)
         }
 
         CATransaction.begin()
@@ -1271,6 +1280,29 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
         CATransaction.commit()
 
         UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.85)
+    }
+
+    private func strokeSizeCacheKey(kind: DockToolKind, width: CGFloat) -> String {
+        "\(kind.rawValue)-\(Int(round(width * 10)))"
+    }
+
+    private func resolvedGeometryStrokeSize(for inkTool: PKInkingTool) -> CGSize {
+        let kind = DockToolKind.from(inkType: inkTool.inkType)
+        let key = strokeSizeCacheKey(kind: kind, width: commandBus.currentToolWidth)
+        if let cached = observedStrokeSizes[key] {
+            return CGSize(width: max(2.4, cached.width), height: max(2.4, cached.height))
+        }
+        // Calibrated safe defaults matching PencilKit's real rendered stroke point sizes
+        let fallback: CGFloat
+        switch kind {
+        case .marker, .watercolor:
+            fallback = max(8.0, inkTool.width)
+        case .crayon:
+            fallback = max(5.0, inkTool.width)
+        default:
+            fallback = max(2.8, inkTool.width * 1.9)
+        }
+        return CGSize(width: fallback, height: fallback)
     }
 
     private func hideGeometryPreview() {
@@ -1319,6 +1351,20 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
         guard !isApplyingProgrammaticDrawing, !isLiveAdjustingGeometry, let nb = notebook, let firstPage = nb.pages.first else { return }
 
         var finalDrawing = canvasView.drawing
+
+        // Record real observed PencilKit stroke point size so snapped geometry matches handwriting thickness 1:1
+        if commandBus.activeToolKind.isInking,
+           finalDrawing.strokes.count == strokeCountBeforeCurrentStroke + 1,
+           let lastStroke = finalDrawing.strokes.last {
+            let pts = Array(lastStroke.path)
+            if !pts.isEmpty {
+                let midSize = pts[pts.count / 2].size
+                if midSize.width >= 1.0 && midSize.height >= 1.0 {
+                    let key = strokeSizeCacheKey(kind: commandBus.activeToolKind, width: commandBus.currentToolWidth)
+                    observedStrokeSizes[key] = midSize
+                }
+            }
+        }
 
         // Apply subtle corner-preserving handwriting smoothing to newly completed inking strokes
         if commandBus.activeToolKind.isInking,

@@ -89,15 +89,16 @@ enum SnappedShape {
         return path
     }
 
-    /// Builds a 100% genuine native `PKStroke` using the exact active ink & width (fully erasable, lassoable, PDF-exportable).
-    func makePKStroke(ink: PKInk, width: CGFloat) -> PKStroke {
-        let samples = sampledStrokePoints()
-        let pointSize = CGSize(width: max(0.5, width), height: max(0.5, width))
+    /// Builds a 100% genuine native `PKStroke` using the exact active ink & visible point size
+    /// (fully erasable, lassoable, PDF-exportable). Guarantees strictly distinct control points so PencilKit never drops it.
+    func makePKStroke(ink: PKInk, pointSize: CGSize) -> PKStroke {
+        let samples = deduplicatedPoints(sampledStrokePoints())
+        let safeSize = CGSize(width: max(2.4, pointSize.width), height: max(2.4, pointSize.height))
         let strokePoints: [PKStrokePoint] = samples.enumerated().map { idx, pt in
             PKStrokePoint(
                 location: pt,
-                timeOffset: TimeInterval(idx) * 0.004,
-                size: pointSize,
+                timeOffset: TimeInterval(idx) * 0.005,
+                size: safeSize,
                 opacity: 1.0,
                 force: 1.0,
                 azimuth: 0,
@@ -106,6 +107,21 @@ enum SnappedShape {
         }
         let strokePath = PKStrokePath(controlPoints: strokePoints, creationDate: Date())
         return PKStroke(ink: ink, path: strokePath)
+    }
+
+    private func deduplicatedPoints(_ pts: [CGPoint]) -> [CGPoint] {
+        guard !pts.isEmpty else { return [] }
+        var out: [CGPoint] = [pts[0]]
+        for i in 1..<pts.count {
+            let prev = out[out.count - 1]
+            if hypot(pts[i].x - prev.x, pts[i].y - prev.y) >= 0.4 {
+                out.append(pts[i])
+            }
+        }
+        if out.count == 1 {
+            out.append(CGPoint(x: out[0].x + 1.0, y: out[0].y))
+        }
+        return out
     }
 
     private func sampledStrokePoints() -> [CGPoint] {
@@ -145,17 +161,24 @@ enum SnappedShape {
         }
     }
 
-    /// Duplicates each vertex point so PencilKit's B-spline renders crisp, razor-sharp 90°/acute corners!
+    /// Places tiny 0.9pt corner anchor points right before/after each vertex so PencilKit's B-spline renders
+    /// crisp 90°/acute corners WITHOUT ever emitting zero-distance duplicate points.
     private func sampleSharpClosedPolygon(_ corners: [CGPoint]) -> [CGPoint] {
         guard corners.count >= 3 else { return corners }
         var out: [CGPoint] = []
         for i in 0..<corners.count {
             let a = corners[i]
             let b = corners[(i + 1) % corners.count]
+            let segLen = hypot(b.x - a.x, b.y - a.y)
+            guard segLen > 1.0 else { continue }
+            let ux = (b.x - a.x) / segLen
+            let uy = (b.y - a.y) / segLen
+            let cornerInset = min(1.2, segLen * 0.15)
+
             out.append(a)
-            let seg = sampleSegment(from: a, to: b, step: 4.0, includeEnd: false)
-            out.append(contentsOf: seg)
-            out.append(b)
+            let insetStart = CGPoint(x: a.x + ux * cornerInset, y: a.y + uy * cornerInset)
+            let insetEnd = CGPoint(x: b.x - ux * cornerInset, y: b.y - uy * cornerInset)
+            out.append(contentsOf: sampleSegment(from: insetStart, to: insetEnd, step: 5.0, includeEnd: true))
         }
         out.append(corners[0])
         return out
@@ -499,6 +522,8 @@ final class ShapeHoldObserverGesture: UIGestureRecognizer {
             if trackedTouch != nil {
                 trackedTouch = nil
                 onTouchCancelled?()
+                state = .cancelled
+            } else {
                 state = .failed
             }
             return
