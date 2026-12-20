@@ -1,0 +1,46 @@
+{
+  "name": "JustANotesApp Source",
+  "identifier": "com.justanotesapp.source",
+  "apiVersion": "v2",
+  "subtitle": "Compilaciones automáticas de JustANotesApp para iPad Pro",
+  "description": "Fuente personal de SideStore con actualizaciones automáticas de JustANotesApp.",
+  "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
+  "tintColor": "#0A84FF",
+  "apps": [
+    {
+      "name": "JustANotesApp",
+      "bundleIdentifier": "com.justanotesapp.ipad",
+      "developerName": "WaipenXiao",
+      "subtitle": "Cuadernos minimalistas con Liquid Glass y Apple Pencil Pro",
+      "localizedDescription": "App nativa de notas para iPadOS 26 con Liquid Glass, fondo negro puro OLED, carpetas anidadas con colores, pestañas tipo Chrome, Apple Pencil Pro (hover, apretón y giroscopio), fotos con modo dibujar encima, lazo unificado y exportación a PDF.",
+      "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
+      "tintColor": "#0A84FF",
+      "category": "productivity",
+      "version": "1.0.2",
+      "versionDate": "2026-12-20T13:21:32Z",
+      "versionDescription": "Fix CI version stamper script and preserve custom Info.plist",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.2/JustANotesApp.ipa",
+      "size": 932346,
+      "versions": [
+        {
+          "version": "1.0.2",
+          "buildVersion": "2",
+          "date": "2026-12-20T13:21:32Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.2/JustANotesApp.ipa",
+          "size": 932346,
+          "sha256": "945922c53339e46a7b35e963d122743ffbacfc4351a7b96823fbed188ea0d446",
+          "minOSVersion": "26.0",
+          "localizedDescription": "Fix CI version stamper script and preserve custom Info.plist"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSCameraUsageDescription": "Tomar fotos e insertarlas en tus cuadernos.",
+          "NSPhotoLibraryUsageDescription": "Insertar imágenes de tu galería en tus cuadernos."
+        }
+      }
+    }
+  ],
+  "news": []
+}
