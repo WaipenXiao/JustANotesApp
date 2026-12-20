@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import PencilKit
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// Geometric shapes recognized by Hold-to-Snap ("Modo geometría") with live interactive resizing before lift.
 enum SnappedShape {

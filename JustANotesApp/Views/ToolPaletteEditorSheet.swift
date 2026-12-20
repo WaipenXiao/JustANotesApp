@@ -606,41 +606,6 @@ private struct DockToolSlotEditorView: View {
             }
 
             if canDelete {
-                Section("Escritura y trazos") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("Suavizado de escritura")
-                            Spacer()
-                            Text(commandBus.strokeSmoothing < 0.01 ? "Desactivado" : "\(Int(round(commandBus.strokeSmoothing * 100)))%")
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                        Slider(value: $commandBus.strokeSmoothing, in: 0.0...1.0, step: 0.05)
-                        Text("Suaviza el temblor sutilmente sin perder la forma ni las esquinas de tu letra.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 2)
-
-                    Toggle(isOn: $commandBus.geometrySnapEnabled) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Modo geometría")
-                            Text("Dibuja y mantén el Apple Pencil para perfeccionar líneas (redimensionables en vivo), círculos, óvalos, cuadrados y triángulos.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Toggle(isOn: $commandBus.eraserAutoReturn) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Goma auto-retorno")
-                            Text("Vuelve automáticamente al bolígrafo anterior al levantar el Pencil.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
                 Section {
                     Button(role: .destructive) {
                         onDelete()
