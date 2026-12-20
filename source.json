@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.10",
-      "versionDate": "2026-12-20T16:52:35Z",
-      "versionDescription": "Customizable multi-pen PKToolPicker palette editor, dark-mode color accuracy, and firmer 100% magnetic zoom detent",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.10/JustANotesApp.ipa",
-      "size": 1027965,
+      "version": "1.0.11",
+      "versionDate": "2026-12-20T17:19:02Z",
+      "versionDescription": "Switch multi-color pens to independent PKToolPickerCustomItem with Apple-style art, disable stateAutosaveName, fix width reset, and nudge magnetic detent firmer",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.11/JustANotesApp.ipa",
+      "size": 1041684,
       "versions": [
+        {
+          "version": "1.0.11",
+          "buildVersion": "11",
+          "date": "2026-12-20T17:19:02Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.11/JustANotesApp.ipa",
+          "size": 1041684,
+          "sha256": "3f0e50981ef0e27a99b4c7231749668409c2d526b80fefd0ffd6f37040ce49fe",
+          "minOSVersion": "26.0",
+          "localizedDescription": "Switch multi-color pens to independent PKToolPickerCustomItem with Apple-style art, disable stateAutosaveName, fix width reset, and nudge magnetic detent firmer"
+        },
         {
           "version": "1.0.10",
           "buildVersion": "10",
