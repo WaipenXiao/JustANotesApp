@@ -105,6 +105,8 @@ final class JustACanvasView: PKCanvasView {
 @Observable
 final class CanvasCommandBus {
     private static let eraserAutoReturnKey = "justanotesapp.eraserAutoReturn"
+    private static let geometrySnapKey = "justanotesapp.geometrySnapEnabled"
+    private static let strokeSmoothingKey = "justanotesapp.strokeSmoothing"
 
     weak var activeController: NotebookCanvasController?
 
@@ -134,6 +136,20 @@ final class CanvasCommandBus {
     var eraserAutoReturn: Bool {
         didSet {
             UserDefaults.standard.set(eraserAutoReturn, forKey: Self.eraserAutoReturnKey)
+        }
+    }
+
+    /// Hold at end of stroke to snap straight lines, circles, ovals, squares, rectangles & triangles (enabled by default).
+    var geometrySnapEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(geometrySnapEnabled, forKey: Self.geometrySnapKey)
+        }
+    }
+
+    /// Subtle corner-preserving handwriting smoothing (0.0 = off ... 1.0 = max, default subtle 0.25).
+    var strokeSmoothing: Double {
+        didSet {
+            UserDefaults.standard.set(strokeSmoothing, forKey: Self.strokeSmoothingKey)
         }
     }
 
@@ -194,6 +210,20 @@ final class CanvasCommandBus {
             UserDefaults.standard.set(true, forKey: Self.eraserAutoReturnKey)
         } else {
             self.eraserAutoReturn = UserDefaults.standard.bool(forKey: Self.eraserAutoReturnKey)
+        }
+
+        if UserDefaults.standard.object(forKey: Self.geometrySnapKey) == nil {
+            self.geometrySnapEnabled = true
+            UserDefaults.standard.set(true, forKey: Self.geometrySnapKey)
+        } else {
+            self.geometrySnapEnabled = UserDefaults.standard.bool(forKey: Self.geometrySnapKey)
+        }
+
+        if UserDefaults.standard.object(forKey: Self.strokeSmoothingKey) == nil {
+            self.strokeSmoothing = 0.25
+            UserDefaults.standard.set(0.25, forKey: Self.strokeSmoothingKey)
+        } else {
+            self.strokeSmoothing = max(0, min(1, UserDefaults.standard.double(forKey: Self.strokeSmoothingKey)))
         }
     }
 
@@ -271,6 +301,36 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
     private var lastAppliedIsDarkPaper: Bool?
     private var lastHoverLocationInView: CGPoint?
 
+    // Unified Drawing Undo/Redo history (supports native ink, smoothed strokes, and snapped geometry seamlessly!)
+    private var drawingHistory: [PKDrawing] = [PKDrawing()]
+    private var historyIndex: Int = 0
+    private let maxHistorySnapshots: Int = 60
+
+    // Hold-to-Snap Geometry state + live GPU-synced CAShapeLayer preview
+    private lazy var shapeHoldGesture: ShapeHoldObserverGesture = {
+        let g = ShapeHoldObserverGesture(target: nil, action: nil)
+        g.delegate = self
+        return g
+    }()
+    private let geometryPreviewLayer: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.fillColor = UIColor.clear.cgColor
+        layer.lineCap = .round
+        layer.lineJoin = .round
+        layer.isHidden = true
+        return layer
+    }()
+    private var rawStrokeLogicalPoints: [CGPoint] = []
+    private var lastHoldAnchorScreenPt: CGPoint = .zero
+    private var geometryHoldWorkItem: DispatchWorkItem?
+    private var drawingBeforeCurrentStroke: PKDrawing = PKDrawing()
+    private var strokeCountBeforeCurrentStroke: Int = 0
+    private var isLiveAdjustingGeometry: Bool = false
+    private var initialSnappedShape: SnappedShape?
+    private var activeSnappedShape: SnappedShape?
+    private var geometrySnapTriggerPoint: CGPoint = .zero
+    private var wasAtCardinalAngle: Bool = false
+
     private let snapHaptic = UIImpactFeedbackGenerator(style: .rigid)
     private var isCurrentlySnappedToWidth = true
     private var hasPerformedInitialFit = false
@@ -334,6 +394,9 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
         photosContainerView.clipsToBounds = false
         documentStageView.addSubview(photosContainerView)
 
+        // Live Hold-to-Snap Geometry preview sits right inside GPU-synced `documentStageView` (0ms zoom/pan alignment!)
+        documentStageView.layer.addSublayer(geometryPreviewLayer)
+
         // Layer 2: Transparent Native Zooming PKCanvasView
         canvasView.delegate = self
         canvasView.isOpaque = false
@@ -376,6 +439,10 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
         // 2) Live magnetic 100% detent with haptic click & zero-jump smooth breakaway while pinching
         canvasView.pinchGestureRecognizer?.isEnabled = false
         canvasView.addGestureRecognizer(customPinchGesture)
+
+        // Passive 240Hz stylus observer for Hold-to-Snap Geometry + clean pre-stroke snapshot capture
+        setupShapeHoldObserver()
+        canvasView.addGestureRecognizer(shapeHoldGesture)
 
         // Two-finger double tap snaps back to exact 100% width
         let snapTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerDoubleTap))
@@ -630,6 +697,8 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
         canvasView.drawOverPhotosMode = commandBus.drawOverPhotosMode
         canvasView.drawingGestureRecognizer.isEnabled = commandBus.drawOverPhotosMode
         canvasView.drawingPolicy = commandBus.allowFingerDrawing ? .anyInput : .pencilOnly
+        shapeHoldGesture.acceptFingerTouches = commandBus.allowFingerDrawing
+        shapeHoldGesture.isEnabled = commandBus.drawOverPhotosMode
         if commandBus.drawOverPhotosMode {
             deselectAllPhotos()
         }
@@ -662,6 +731,9 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
         }
         canvasView.drawing = loadedDrawing
         isApplyingProgrammaticDrawing = false
+        drawingHistory = [loadedDrawing]
+        historyIndex = 0
+        strokeCountBeforeCurrentStroke = loadedDrawing.strokes.count
 
         if nb.paperConfig.layoutMode == .infiniteVertical, let first = nb.pages.first {
             let baseH = nb.paperConfig.paperSize.pointSize.height
@@ -811,6 +883,9 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
     // MARK: - Custom Live Magnetic Pinch & Strict Horizontal Lock
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === shapeHoldGesture || otherGestureRecognizer === shapeHoldGesture {
+            return true
+        }
         if gestureRecognizer === customPinchGesture || otherGestureRecognizer === customPinchGesture {
             let other = (gestureRecognizer === customPinchGesture) ? otherGestureRecognizer : gestureRecognizer
             // Allow recognizing alongside scroll pan so pan doesn't block pinch startup;
@@ -1034,6 +1109,206 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
         }
     }
 
+    // MARK: - Hold-to-Snap Geometry Engine
+
+    private func setupShapeHoldObserver() {
+        shapeHoldGesture.onTouchBegan = { [weak self] touch in
+            guard let self else { return }
+            self.geometryHoldWorkItem?.cancel()
+            self.isLiveAdjustingGeometry = false
+            self.initialSnappedShape = nil
+            self.activeSnappedShape = nil
+            self.hideGeometryPreview()
+
+            let logicalPt = self.logicalPoint(from: touch)
+            let screenPt = touch.location(in: self.view)
+            self.rawStrokeLogicalPoints = [logicalPt]
+            self.lastHoldAnchorScreenPt = screenPt
+            self.drawingBeforeCurrentStroke = self.canvasView.drawing
+            self.strokeCountBeforeCurrentStroke = self.canvasView.drawing.strokes.count
+        }
+
+        shapeHoldGesture.onTouchMoved = { [weak self] touch in
+            guard let self else { return }
+            let logicalPt = self.logicalPoint(from: touch)
+            let screenPt = touch.location(in: self.view)
+
+            if self.isLiveAdjustingGeometry, let initial = self.initialSnappedShape {
+                let (updated, hitCardinal) = initial.adjusted(to: logicalPt, from: self.geometrySnapTriggerPoint)
+                self.activeSnappedShape = updated
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.geometryPreviewLayer.path = updated.cgPath()
+                CATransaction.commit()
+
+                if hitCardinal && !self.wasAtCardinalAngle {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.45)
+                }
+                self.wasAtCardinalAngle = hitCardinal
+                return
+            }
+
+            if let last = self.rawStrokeLogicalPoints.last {
+                if hypot(logicalPt.x - last.x, logicalPt.y - last.y) >= 1.5 {
+                    self.rawStrokeLogicalPoints.append(logicalPt)
+                }
+            } else {
+                self.rawStrokeLogicalPoints.append(logicalPt)
+            }
+
+            guard self.commandBus.geometrySnapEnabled,
+                  self.commandBus.activeToolKind.isInking,
+                  self.commandBus.drawOverPhotosMode
+            else { return }
+
+            let moveDist = hypot(screenPt.x - self.lastHoldAnchorScreenPt.x, screenPt.y - self.lastHoldAnchorScreenPt.y)
+            if moveDist > 5.0 {
+                self.lastHoldAnchorScreenPt = screenPt
+                self.scheduleGeometryHoldCheck()
+            } else if self.geometryHoldWorkItem == nil && self.rawStrokeLogicalPoints.count >= 6 {
+                self.scheduleGeometryHoldCheck()
+            }
+        }
+
+        shapeHoldGesture.onTouchEnded = { [weak self] _ in
+            guard let self else { return }
+            self.geometryHoldWorkItem?.cancel()
+            self.geometryHoldWorkItem = nil
+
+            guard self.isLiveAdjustingGeometry, let finalShape = self.activeSnappedShape else {
+                self.hideGeometryPreview()
+                return
+            }
+
+            self.hideGeometryPreview()
+            self.isLiveAdjustingGeometry = false
+            self.initialSnappedShape = nil
+            self.activeSnappedShape = nil
+            self.canvasView.drawingGestureRecognizer.isEnabled = self.commandBus.drawOverPhotosMode
+
+            if let inkTool = self.canvasView.tool as? PKInkingTool {
+                let stroke = finalShape.makePKStroke(ink: inkTool.ink, width: inkTool.width)
+                var strokes = self.drawingBeforeCurrentStroke.strokes
+                strokes.append(stroke)
+                let updatedDrawing = PKDrawing(strokes: strokes)
+                self.isApplyingProgrammaticDrawing = true
+                self.canvasView.drawing = updatedDrawing
+                self.isApplyingProgrammaticDrawing = false
+                self.strokeCountBeforeCurrentStroke = updatedDrawing.strokes.count
+                self.recordDrawingSnapshot(updatedDrawing)
+                self.checkInfiniteExpansionAfterCommit()
+            }
+        }
+
+        shapeHoldGesture.onTouchCancelled = { [weak self] in
+            guard let self else { return }
+            self.geometryHoldWorkItem?.cancel()
+            self.geometryHoldWorkItem = nil
+            self.isLiveAdjustingGeometry = false
+            self.initialSnappedShape = nil
+            self.activeSnappedShape = nil
+            self.hideGeometryPreview()
+            self.canvasView.drawingGestureRecognizer.isEnabled = self.commandBus.drawOverPhotosMode
+        }
+    }
+
+    private func logicalPoint(from touch: UITouch) -> CGPoint {
+        let z = max(0.05, canvasView.zoomScale)
+        let ptInCanvas = touch.location(in: canvasView)
+        return CGPoint(x: ptInCanvas.x / z, y: ptInCanvas.y / z)
+    }
+
+    private func scheduleGeometryHoldCheck() {
+        geometryHoldWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.tryActivateGeometrySnap()
+        }
+        geometryHoldWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.42, execute: item)
+    }
+
+    private func tryActivateGeometrySnap() {
+        guard !isLiveAdjustingGeometry,
+              commandBus.geometrySnapEnabled,
+              commandBus.activeToolKind.isInking,
+              commandBus.drawOverPhotosMode,
+              let recognized = GeometrySnapEngine.recognize(points: rawStrokeLogicalPoints)
+        else { return }
+
+        isLiveAdjustingGeometry = true
+        initialSnappedShape = recognized
+        activeSnappedShape = recognized
+        geometrySnapTriggerPoint = rawStrokeLogicalPoints.last ?? .zero
+        wasAtCardinalAngle = false
+
+        // Abort the raw in-progress PencilKit stroke cleanly and keep drawing disabled until Pencil lifts
+        // so live resizing never creates stray ink strokes.
+        canvasView.drawingGestureRecognizer.isEnabled = false
+
+        if canvasView.drawing.strokes.count != strokeCountBeforeCurrentStroke {
+            isApplyingProgrammaticDrawing = true
+            canvasView.drawing = drawingBeforeCurrentStroke
+            isApplyingProgrammaticDrawing = false
+        }
+
+        // Render live vector preview inside GPU-synced `documentStageView` matching exact active ink color & width
+        let slot = commandBus.paletteStore.slot(forKind: commandBus.activeToolKind)
+        let alpha: CGFloat = (slot?.kind == .marker) ? CGFloat(slot?.opacity ?? 0.45) : 1.0
+        let visualColor = UIColor(hex: commandBus.currentToolColorHex, alpha: alpha)
+        let previewWidth: CGFloat
+        if let ink = canvasView.tool as? PKInkingTool {
+            previewWidth = max(1.0, ink.width)
+        } else {
+            previewWidth = max(1.0, commandBus.currentToolWidth)
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        geometryPreviewLayer.strokeColor = visualColor.cgColor
+        geometryPreviewLayer.lineWidth = previewWidth
+        geometryPreviewLayer.path = recognized.cgPath()
+        geometryPreviewLayer.isHidden = false
+        CATransaction.commit()
+
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.85)
+    }
+
+    private func hideGeometryPreview() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        geometryPreviewLayer.isHidden = true
+        geometryPreviewLayer.path = nil
+        CATransaction.commit()
+    }
+
+    private func recordDrawingSnapshot(_ drawing: PKDrawing) {
+        if historyIndex < drawingHistory.count - 1 {
+            drawingHistory.removeSubrange((historyIndex + 1)...)
+        }
+        drawingHistory.append(drawing)
+        if drawingHistory.count > maxHistorySnapshots {
+            drawingHistory.removeFirst()
+        }
+        historyIndex = drawingHistory.count - 1
+
+        if let nb = notebook, let firstPage = nb.pages.first {
+            store.saveDrawing(drawing, notebookID: nb.id, pageID: firstPage.id)
+        }
+        refreshCommandBusState()
+    }
+
+    private func checkInfiniteExpansionAfterCommit() {
+        guard let nb = notebook, let firstPage = nb.pages.first, nb.paperConfig.layoutMode == .infiniteVertical else { return }
+        if !canvasView.drawing.bounds.isEmpty && canvasView.drawing.bounds.maxY > firstPage.height - 320 {
+            let increment = nb.paperConfig.paperSize.pointSize.height * 0.75
+            let targetHeight = max(firstPage.height + increment, canvasView.drawing.bounds.maxY + increment)
+            store.expandInfinitePageHeight(notebookID: nb.id, pageID: firstPage.id, newHeight: targetHeight)
+            if let refreshed = notebook {
+                computeLogicalLayout(for: refreshed, preserveScrollAndZoom: true)
+            }
+        }
+    }
+
     // MARK: - PKCanvasViewDelegate
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
@@ -1041,16 +1316,33 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-        guard !isApplyingProgrammaticDrawing, let nb = notebook, let firstPage = nb.pages.first else { return }
-        store.saveDrawing(canvasView.drawing, notebookID: nb.id, pageID: firstPage.id)
+        guard !isApplyingProgrammaticDrawing, !isLiveAdjustingGeometry, let nb = notebook, let firstPage = nb.pages.first else { return }
 
-        if nb.paperConfig.layoutMode == .infiniteVertical,
-           !canvasView.drawing.bounds.isEmpty,
-           canvasView.drawing.bounds.maxY > firstPage.height - 320 {
-            pendingInfiniteExpansion = true
+        var finalDrawing = canvasView.drawing
+
+        // Apply subtle corner-preserving handwriting smoothing to newly completed inking strokes
+        if commandBus.activeToolKind.isInking,
+           commandBus.strokeSmoothing > 0.01,
+           finalDrawing.strokes.count == strokeCountBeforeCurrentStroke + 1,
+           let lastStroke = finalDrawing.strokes.last {
+            let smoothed = StrokeSmoother.smooth(lastStroke, amount: commandBus.strokeSmoothing)
+            var updatedStrokes = finalDrawing.strokes
+            updatedStrokes[updatedStrokes.count - 1] = smoothed
+            finalDrawing = PKDrawing(strokes: updatedStrokes)
+
+            isApplyingProgrammaticDrawing = true
+            canvasView.drawing = finalDrawing
+            isApplyingProgrammaticDrawing = false
         }
 
-        refreshCommandBusState()
+        strokeCountBeforeCurrentStroke = finalDrawing.strokes.count
+        recordDrawingSnapshot(finalDrawing)
+
+        if nb.paperConfig.layoutMode == .infiniteVertical,
+           !finalDrawing.bounds.isEmpty,
+           finalDrawing.bounds.maxY > firstPage.height - 320 {
+            pendingInfiniteExpansion = true
+        }
     }
 
     func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
@@ -1119,17 +1411,29 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
     // MARK: - Actions
 
     func performUndo() {
-        canvasView.undoManager?.undo()
+        guard historyIndex > 0 else { return }
+        historyIndex -= 1
+        let target = drawingHistory[historyIndex]
+        isApplyingProgrammaticDrawing = true
+        canvasView.drawing = target
+        isApplyingProgrammaticDrawing = false
+        strokeCountBeforeCurrentStroke = target.strokes.count
         if let nb = notebook, let firstPage = nb.pages.first {
-            store.saveDrawing(canvasView.drawing, notebookID: nb.id, pageID: firstPage.id)
+            store.saveDrawing(target, notebookID: nb.id, pageID: firstPage.id)
         }
         refreshCommandBusState()
     }
 
     func performRedo() {
-        canvasView.undoManager?.redo()
+        guard historyIndex < drawingHistory.count - 1 else { return }
+        historyIndex += 1
+        let target = drawingHistory[historyIndex]
+        isApplyingProgrammaticDrawing = true
+        canvasView.drawing = target
+        isApplyingProgrammaticDrawing = false
+        strokeCountBeforeCurrentStroke = target.strokes.count
         if let nb = notebook, let firstPage = nb.pages.first {
-            store.saveDrawing(canvasView.drawing, notebookID: nb.id, pageID: firstPage.id)
+            store.saveDrawing(target, notebookID: nb.id, pageID: firstPage.id)
         }
         refreshCommandBusState()
     }
@@ -1309,8 +1613,8 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, UI
 
     private func refreshCommandBusState() {
         guard isActiveTab else { return }
-        commandBus.canUndo = canvasView.undoManager?.canUndo ?? false
-        commandBus.canRedo = canvasView.undoManager?.canRedo ?? false
+        commandBus.canUndo = historyIndex > 0
+        commandBus.canRedo = historyIndex < drawingHistory.count - 1
         let fit = fitToWidthZoomScale
         commandBus.zoomPercentage = max(10, Int(round((canvasView.zoomScale / max(0.001, fit)) * 100)))
         commandBus.isSnappedToWidth = isCurrentlySnappedToWidth

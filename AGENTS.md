@@ -11,7 +11,8 @@
     - Uses pure **`PKCanvasView`** for native Retina vector ink, pressure, tilt, barrel-roll gyroscope, hover shadow, native Lasso, native Eraser, and Undo/Redo — WITHOUT attaching Apple's drifting/minimizing `PKToolPicker`!
     - Hardware Apple Pencil Pro gestures (Squeeze with exact `hoverPose.location` + Double-Tap) are handled directly via **`UIPencilInteraction` (`UIPencilInteractionDelegate`)**.
     - **Top layout (shifts right smoothly when sidebar opens):** Row 1 = slim Chrome open-notebook tabs (`TabBarView`); Row 2 = Left Liquid Glass document-actions capsule (sidebar toggle, Undo/Redo, Photo, Pencil/Photo mode, Paper Settings, Add Page, Export PDF) + Center-Right static Apple-style Liquid Glass tool dock (`StaticAppleToolBar` with vertical Apple-style tool artwork, active tool's Dimension-2 favorite color circles for 1-tap switching, exact `±0.1` width popover, and palette editor).
-    - **Apple Pencil Pro 2-Level Curved Liquid Glass Squeeze Palette (`SqueezePaletteOverlay`):** Level 1 = real curved Liquid Glass arc at the Pencil tip (Undo/Redo + tools + `···`); Level 2 = tapping any inking tool springs open an attached curved Liquid Glass color bubble right outside that tool showing all favorite colors assigned to that specific tool as Apple-style colored pens.
+    - **Apple Pencil Pro 2-Level Curved Liquid Glass Squeeze Palette (`SqueezePaletteOverlay`):** Level 1 = real curved Liquid Glass arc anchored right beside the Pencil tip (`~24pt` inner edge, left/upper-left for right-handed ergonomics; Undo/Redo + tools + `···`); Level 2 = tapping any inking tool springs open an attached curved Liquid Glass color bubble right outside that tool showing all favorite colors assigned to that specific tool as Apple-style colored pens.
+    - **Hold-to-Snap Geometry (`GeometrySnapEngine.swift`) & Subtle Handwriting Smoothing (`StrokeSmoother.swift`):** Drawing a line, circle, oval, square, rectangle, or triangle and holding for `0.42s` snaps with haptic feedback to a live vector preview resizable while holding down and commits as a native `PKStroke` on lift. Adjustable corner-preserving handwriting smoothing slider (`0%–100%`, default subtle `25%`, persisted) + unified per-notebook `drawingHistory` Undo/Redo stack so smoothed strokes and snapped geometry undo/redo in 1 single step.
 - **Paper & Zoom behavior:**
   - Paper sizes: **A2, A3, A4, A5** (ISO 216 pt dimensions).
   - Layout modes: **Paginated** or **Infinite Vertical** (starts at `1.5×` page height, progressively grows by `+0.75×` page height after lifting the Pencil when writing near the bottom — never a 2D whiteboard, never resized mid-stroke).
@@ -70,7 +71,9 @@ JustANotesApp/
 ├── Canvas/
 │   ├── PaperBackdropView.swift                  # DocumentPaperView: flat UIView sheets + vector CAShapeLayer ruled lines
 │   ├── InteractivePhotoOverlay.swift            # Drag, proportional corner resize, crop/duplicate/delete floating bar
-│   ├── NotebookCanvasController.swift           # JustACanvasView, CanvasCommandBus, GPU-synced documentStageView + PKCanvasView + PKToolPicker
+│   ├── StrokeSmoother.swift                     # Subtle corner-preserving Gaussian handwriting smoother for PKStroke
+│   ├── GeometrySnapEngine.swift                 # Hold-to-Snap recognizer (line/circle/oval/square/rect/triangle) + live resize + ShapeHoldObserverGesture
+│   ├── NotebookCanvasController.swift           # JustACanvasView, CanvasCommandBus, GPU-synced documentStageView + PKCanvasView + UIPencilInteraction
 │   └── NotebookCanvasRepresentable.swift        # UIViewControllerRepresentable bridge
 └── Views/
     ├── GlassHelpers.swift                       # iPadOS 26 .glassEffect helpers (.liquidGlassCapsule / .liquidGlassCard)

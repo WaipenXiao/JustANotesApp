@@ -326,18 +326,23 @@ struct SqueezePaletteOverlay: View {
     }
 
     private func computeErgonomicLayout(raw: CGPoint, in size: CGSize) -> ErgonomicLayout {
-        let openLeft = raw.x >= 245
+        // Keep the sleek large-radius crescent curve, but shift the arc center opposite to `centerDeg`
+        // so the inner edge sits ~24pt (~4mm) from the Pencil tip and tool centers sit ~48pt (~8mm) away —
+        // practically right under/beside the pointer with ZERO hand movement!
+        let openLeft = raw.x >= 165
         let centerDeg: Double = openLeft ? -152.0 : -28.0
+        let centerRad = centerDeg * .pi / 180.0
+        let bringCloserShift: CGFloat = 94.0
 
         let rawOrigin = CGPoint(
-            x: raw.x + (openLeft ? 28 : -28),
-            y: raw.y + 18
+            x: raw.x - cos(centerRad) * bringCloserShift,
+            y: raw.y - sin(centerRad) * bringCloserShift
         )
 
-        let minX: CGFloat = openLeft ? 248 : 44
-        let maxX: CGFloat = openLeft ? (size.width - 44) : (size.width - 248)
-        let minY: CGFloat = 236
-        let maxY: CGFloat = size.height - 96
+        let minX: CGFloat = openLeft ? 236 : 24
+        let maxX: CGFloat = openLeft ? (size.width + 12) : (size.width - 236)
+        let minY: CGFloat = 234
+        let maxY: CGFloat = size.height - 92
 
         let clamped = CGPoint(
             x: max(min(minX, maxX), min(max(minX, maxX), rawOrigin.x)),

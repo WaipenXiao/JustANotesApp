@@ -129,6 +129,7 @@ struct RootWorkspaceView: View {
             commandBus.restorePencilResponder()
         }) {
             ToolPaletteEditorSheet(
+                commandBus: commandBus,
                 paletteStore: commandBus.paletteStore,
                 isDarkPaper: store.activeNotebook?.paperConfig.isDarkBackground ?? true,
                 initialEditingKind: commandBus.paletteEditorInitialKind,

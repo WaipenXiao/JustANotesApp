@@ -23,7 +23,7 @@ struct PrecisePenPopover: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 13) {
             // Header
             HStack {
                 Text(commandBus.currentToolLabel)
@@ -173,6 +173,34 @@ struct PrecisePenPopover: View {
 
             Divider()
 
+            // Subtle corner-preserving handwriting smoothing slider
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Suavizado de escritura")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text(commandBus.strokeSmoothing < 0.01 ? "Desactivado" : "\(Int(round(commandBus.strokeSmoothing * 100)))%")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $commandBus.strokeSmoothing, in: 0.0...1.0, step: 0.05)
+                Text("Reduce el temblor de la mano manteniendo las esquinas nítidas.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Toggle(isOn: $commandBus.geometrySnapEnabled) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Modo geometría")
+                        .font(.subheadline.weight(.medium))
+                    Text("Mantén al final del trazo para perfeccionar líneas, círculos, óvalos y cuadrados")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Divider()
+
             // Eraser auto-return + finger drawing toggles
             Toggle(isOn: $commandBus.eraserAutoReturn) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -210,7 +238,7 @@ struct PrecisePenPopover: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(18)
+        .padding(16)
         .frame(width: 320)
         .onAppear {
             syncTextFromBus()
