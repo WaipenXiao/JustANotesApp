@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.8",
-      "versionDate": "2026-12-20T16:16:26Z",
-      "versionDescription": "v6: Kill Select All/Insert Space menu completely, remove sidebar title, block sidebar touch bleed, dead-center top capsule, match share icon size, remove tab bar plus button, fix 100% magnetic zoom jump, avoid PKToolPicker bottom-left overlap, and add AGENTS.md",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.8/JustANotesApp.ipa",
-      "size": 897244,
+      "version": "1.0.9",
+      "versionDate": "2026-12-20T16:38:40Z",
+      "versionDescription": "Live 100% magnetic zoom detent, strict vertical lock <=100%, persist last notebook format, and sidebar polish",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.9/JustANotesApp.ipa",
+      "size": 903297,
       "versions": [
+        {
+          "version": "1.0.9",
+          "buildVersion": "9",
+          "date": "2026-12-20T16:38:40Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.9/JustANotesApp.ipa",
+          "size": 903297,
+          "sha256": "02f89967f44297f23abfb23e2251fae984126c4a542d7f20f8c12ff82df787bd",
+          "minOSVersion": "26.0",
+          "localizedDescription": "Live 100% magnetic zoom detent, strict vertical lock <=100%, persist last notebook format, and sidebar polish"
+        },
         {
           "version": "1.0.8",
           "buildVersion": "8",
