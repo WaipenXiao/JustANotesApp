@@ -1,0 +1,142 @@
+name: Build JustANotesApp IPA & Update SideStore Feed
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-26
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Xcode 26 toolchain
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Stamp version & generate Xcode project
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          VERSION="1.0.${BUILD_NUMBER}"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${BUILD_NUMBER}" >> "$GITHUB_ENV"
+          python3 -c '
+          import os, re
+          ver = os.environ["VERSION"]
+          num = os.environ["BUILD_NUMBER"]
+          with open("project.yml", "r", encoding="utf-8") as f:
+              text = f.read()
+          text = re.sub(r"MARKETING_VERSION:\s*\"[^\"]+\"", f"MARKETING_VERSION: \"{ver}\"", text)
+          text = re.sub(r"CURRENT_PROJECT_VERSION:\s*\"[^\"]+\"", f"CURRENT_PROJECT_VERSION: \"{num}\"", text)
+          with open("project.yml", "w", encoding="utf-8") as f:
+              f.write(text)
+          '
+          xcodegen generate
+
+      - name: Build unsigned iPadOS Release app
+        run: |
+          xcodebuild build \
+            -project JustANotesApp.xcodeproj \
+            -scheme JustANotesApp \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+
+      - name: Package IPA
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/JustANotesApp.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Built .app not found at $APP_PATH"
+            find build -maxdepth 5
+            exit 1
+          fi
+          rm -rf Payload JustANotesApp.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r -y JustANotesApp.ipa Payload
+          ls -lh JustANotesApp.ipa
+
+          IPA_SIZE=$(stat -f%z JustANotesApp.ipa)
+          IPA_SHA256=$(shasum -a 256 JustANotesApp.ipa | awk '{print $1}')
+          echo "IPA_SIZE=${IPA_SIZE}" >> "$GITHUB_ENV"
+          echo "IPA_SHA256=${IPA_SHA256}" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v${VERSION}"
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          gh release create "$TAG" JustANotesApp.ipa \
+            --title "JustANotesApp ${VERSION}" \
+            --notes "Build automático ${VERSION}: ${COMMIT_MSG}" \
+            --latest || \
+          gh release upload "$TAG" JustANotesApp.ipa --clobber
+
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/JustANotesApp.ipa"
+          echo "DOWNLOAD_URL=${DOWNLOAD_URL}" >> "$GITHUB_ENV"
+
+      - name: Upload IPA workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: JustANotesApp-${{ env.VERSION }}
+          path: JustANotesApp.ipa
+
+      - name: Update SideStore source.json on feed branch
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          ICON_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/assets/icon.png"
+          REPO_OWNER="${GITHUB_REPOSITORY%%/*}"
+
+          git fetch origin feed:feed 2>/dev/null || true
+
+          EXISTING_SOURCE=""
+          if git rev-parse --verify feed >/dev/null 2>&1; then
+            git show feed:source.json > existing_source.json 2>/dev/null || true
+            if [ -f existing_source.json ]; then
+              EXISTING_SOURCE="existing_source.json"
+            fi
+          fi
+
+          python3 Scripts/update_sidestore_source.py \
+            --output source.json \
+            --existing "$EXISTING_SOURCE" \
+            --version "$VERSION" \
+            --build-number "$BUILD_NUMBER" \
+            --download-url "$DOWNLOAD_URL" \
+            --icon-url "$ICON_URL" \
+            --size "$IPA_SIZE" \
+            --sha256 "$IPA_SHA256" \
+            --developer "$REPO_OWNER" \
+            --changelog "${COMMIT_MSG:-Actualización de JustANotesApp}"
+
+          WORKTREE_DIR=$(mktemp -d)
+          if git rev-parse --verify feed >/dev/null 2>&1; then
+            git worktree add "$WORKTREE_DIR" feed
+          else
+            git worktree add --orphan -b feed "$WORKTREE_DIR"
+          fi
+
+          cp source.json "$WORKTREE_DIR/source.json"
+          cd "$WORKTREE_DIR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add source.json
+          git commit -m "Update SideStore feed to v${VERSION}" || true
+          git push -u origin feed --force
