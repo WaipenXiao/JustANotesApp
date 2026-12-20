@@ -165,11 +165,6 @@ struct SqueezePaletteOverlay: View {
         )
 
         return ZStack {
-            // 100% pure native iPadOS 26 Liquid Glass curved band
-            arcShape
-                .fill(Color.clear)
-                .glassEffect(.regular, in: arcShape)
-
             ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
                 let fraction = entries.count > 1 ? Double(idx) / Double(entries.count - 1) : 0.5
                 let angleDeg = startDeg + fraction * (endDeg - startDeg)
@@ -181,6 +176,8 @@ struct SqueezePaletteOverlay: View {
                     .offset(x: offsetX, y: offsetY)
             }
         }
+        .frame(width: 520, height: 520)
+        .glassEffect(.regular, in: arcShape)
     }
 
     @ViewBuilder
@@ -277,11 +274,6 @@ struct SqueezePaletteOverlay: View {
         )
 
         return ZStack {
-            // 100% pure native iPadOS 26 Liquid Glass attached color bubble
-            subShape
-                .fill(Color.clear)
-                .glassEffect(.regular, in: subShape)
-
             ForEach(Array(colors.enumerated()), id: \.offset) { idx, hex in
                 let fraction = colors.count > 1 ? Double(idx) / Double(colors.count - 1) : 0.5
                 let angleDeg = startDeg + fraction * (endDeg - startDeg)
@@ -322,6 +314,8 @@ struct SqueezePaletteOverlay: View {
                 .offset(x: offsetX, y: offsetY)
             }
         }
+        .frame(width: 520, height: 520)
+        .glassEffect(.regular, in: subShape)
     }
 
     // MARK: - Ergonomic Right-Handed Placement (Left / Upper-Left of Pencil Tip)

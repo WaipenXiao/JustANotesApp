@@ -127,12 +127,7 @@ struct StaticAppleToolBar: View {
         .frame(height: 46)
         .background(Color.black.opacity(0.001))
         .onTapGesture {}
-        .background {
-            // 100% pure native iPadOS 26 Liquid Glass capsule tightly fitted behind the bar (never clips lifted tips!)
-            Capsule()
-                .fill(Color.clear)
-                .liquidGlassCapsule()
-        }
+        .liquidGlassCapsule()
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: commandBus.activeToolKind)
     }
 
