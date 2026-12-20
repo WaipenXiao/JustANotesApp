@@ -40,14 +40,37 @@ struct CameraPickerView: UIViewControllerRepresentable {
     }
 }
 
-struct ShareSheetView: UIViewControllerRepresentable {
-    let activityItems: [Any]
+enum IPadSharePresenter {
+    /// Presents UIActivityViewController safely on iPadOS with explicit popoverPresentationController anchor
+    /// so sharing NEVER crashes on iPad!
+    static func present(url: URL) {
+        DispatchQueue.main.async {
+            guard let scene = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }) ?? UIApplication.shared.connectedScenes.first as? UIWindowScene,
+                  let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first,
+                  let rootVC = window.rootViewController
+            else { return }
 
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+            var presenter = rootVC
+            while let presented = presenter.presentedViewController {
+                presenter = presented
+            }
+
+            let activityVC = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            if let popover = activityVC.popoverPresentationController {
+                popover.sourceView = presenter.view
+                popover.sourceRect = CGRect(
+                    x: presenter.view.bounds.maxX - 44,
+                    y: presenter.view.safeAreaInsets.top + 48,
+                    width: 1,
+                    height: 1
+                )
+                popover.permittedArrowDirections = [.up, .right]
+            }
+            presenter.present(activityVC, animated: true)
+        }
     }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 /// Interactive visual photo cropper allowing precise normalized cropping on any inserted image.

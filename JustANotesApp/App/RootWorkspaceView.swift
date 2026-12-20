@@ -2,16 +2,11 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-private struct ExportedPDFItem: Identifiable {
-    let id = UUID()
-    let url: URL
-}
-
 struct RootWorkspaceView: View {
     @State private var store = LibraryStore()
     @State private var commandBus = CanvasCommandBus()
 
-    @State private var isSidebarPresented: Bool = true
+    @State private var isSidebarPresented: Bool = false
     @State private var showingNewNotebookSheet = false
     @State private var newNotebookInitialFolderID: UUID?
     @State private var showingCamera = false
@@ -19,7 +14,6 @@ struct RootWorkspaceView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showingPrecisePenPopover = false
     @State private var showingPaperSettings = false
-    @State private var exportedPDF: ExportedPDFItem?
 
     private var topBarLeadingOffset: CGFloat {
         isSidebarPresented ? 308 : 14
@@ -27,7 +21,7 @@ struct RootWorkspaceView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            // 1. Full-bleed canvas workspace (runs underneath the floating Liquid Glass sidebar & top pills!)
+            // 1. Full-bleed canvas workspace underneath the floating Liquid Glass sidebar & top pills
             Color.black.ignoresSafeArea()
 
             if store.openTabIDs.isEmpty || store.activeNotebook == nil {
@@ -62,7 +56,6 @@ struct RootWorkspaceView: View {
                     )
                 }
 
-                // Subtle status pills (photo edit indicator, page number, fit-to-width zoom snap)
                 if let activeNotebook = store.activeNotebook {
                     HStack {
                         Spacer()
@@ -72,7 +65,7 @@ struct RootWorkspaceView: View {
             }
             .padding(.leading, topBarLeadingOffset)
             .padding(.trailing, 14)
-            .padding(.top, 8)
+            .padding(.top, 10)
             .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isSidebarPresented)
             .zIndex(15)
 
@@ -84,6 +77,7 @@ struct RootWorkspaceView: View {
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                             isSidebarPresented = false
                         }
+                        commandBus.restorePencilResponder()
                     },
                     onRequestNewNotebook: { folderID in
                         newNotebookInitialFolderID = folderID
@@ -94,16 +88,20 @@ struct RootWorkspaceView: View {
                     }
                 )
                 .padding(.leading, 12)
-                .padding(.top, 8)
+                .padding(.top, 10)
                 .padding(.bottom, 14)
                 .transition(.move(edge: .leading).combined(with: .opacity))
                 .zIndex(30)
             }
         }
-        .sheet(isPresented: $showingNewNotebookSheet) {
+        .sheet(isPresented: $showingNewNotebookSheet, onDismiss: {
+            commandBus.restorePencilResponder()
+        }) {
             NewNotebookSheet(store: store, initialFolderID: newNotebookInitialFolderID)
         }
-        .sheet(isPresented: $showingCamera) {
+        .sheet(isPresented: $showingCamera, onDismiss: {
+            commandBus.restorePencilResponder()
+        }) {
             CameraPickerView { image in
                 commandBus.insertImage(image)
             }
@@ -121,10 +119,15 @@ struct RootWorkspaceView: View {
                 }
             }
         }
-        .sheet(item: $exportedPDF) { item in
-            ShareSheetView(activityItems: [item.url])
+        .onChange(of: showingPrecisePenPopover) { _, open in
+            if !open { commandBus.restorePencilResponder() }
         }
-        .sheet(item: $commandBus.cropRequest) { request in
+        .onChange(of: showingPaperSettings) { _, open in
+            if !open { commandBus.restorePencilResponder() }
+        }
+        .sheet(item: $commandBus.cropRequest, onDismiss: {
+            commandBus.restorePencilResponder()
+        }) { request in
             if let sourceImg = store.loadImageAsset(filename: request.item.filename, notebookID: request.notebookID) {
                 ImageCropSheet(
                     sourceImage: sourceImg,
@@ -139,12 +142,12 @@ struct RootWorkspaceView: View {
         }
     }
 
-    // MARK: - Floating Apple Notes-Style Liquid Glass Top Capsules
+    // MARK: - Floating Apple Notes-Style Liquid Glass Top Capsules (Full 44pt Touch Targets!)
 
     private var floatingTopBar: some View {
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
-                // Leading cluster: Sidebar toggle (when hidden) + Undo / Redo capsule
+                // Leading cluster: Sidebar drop toggle + Undo / Redo capsule
                 if !isSidebarPresented {
                     Button {
                         withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
@@ -152,11 +155,13 @@ struct RootWorkspaceView: View {
                         }
                     } label: {
                         Image(systemName: "sidebar.left")
-                            .font(.system(size: 16, weight: .medium))
-                            .frame(width: 40, height: 40)
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                            .liquidGlassCapsule(interactive: true)
                     }
                     .buttonStyle(.plain)
-                    .liquidGlassCapsule(interactive: true)
                     .help("Mostrar carpetas")
                 }
 
@@ -166,9 +171,10 @@ struct RootWorkspaceView: View {
                             commandBus.undo()
                         } label: {
                             Image(systemName: "arrow.uturn.backward")
-                                .font(.system(size: 15, weight: .medium))
+                                .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(commandBus.canUndo ? Color.primary : Color.secondary.opacity(0.4))
-                                .frame(width: 38, height: 38)
+                                .frame(width: 42, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(!commandBus.canUndo)
@@ -177,9 +183,10 @@ struct RootWorkspaceView: View {
                             commandBus.redo()
                         } label: {
                             Image(systemName: "arrow.uturn.forward")
-                                .font(.system(size: 15, weight: .medium))
+                                .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(commandBus.canRedo ? Color.primary : Color.secondary.opacity(0.4))
-                                .frame(width: 38, height: 38)
+                                .frame(width: 42, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .disabled(!commandBus.canRedo)
@@ -192,7 +199,7 @@ struct RootWorkspaceView: View {
 
                 // Center cluster: Precise ±0.1 width, Photos, Draw-over-photo lock, Paper settings
                 if let activeNotebook = store.activeNotebook {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 2) {
                         Button {
                             showingPrecisePenPopover.toggle()
                         } label: {
@@ -211,8 +218,9 @@ struct RootWorkspaceView: View {
                                      : commandBus.currentToolLabel)
                                     .font(.system(size: 14, weight: .semibold).monospacedDigit())
                             }
-                            .padding(.horizontal, 10)
-                            .frame(height: 38)
+                            .padding(.horizontal, 12)
+                            .frame(height: 42)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .popover(isPresented: $showingPrecisePenPopover) {
@@ -242,8 +250,9 @@ struct RootWorkspaceView: View {
                             }
                         } label: {
                             Image(systemName: "photo.badge.plus")
-                                .font(.system(size: 16, weight: .medium))
-                                .frame(width: 38, height: 38)
+                                .font(.system(size: 17, weight: .medium))
+                                .frame(width: 42, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
 
@@ -252,21 +261,23 @@ struct RootWorkspaceView: View {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         } label: {
                             Image(systemName: commandBus.drawOverPhotosMode ? "pencil.and.outline" : "hand.point.up.left.fill")
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.system(size: 17, weight: .medium))
                                 .foregroundStyle(commandBus.drawOverPhotosMode ? Color.primary : Color.orange)
-                                .frame(width: 38, height: 38)
+                                .frame(width: 42, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help(commandBus.drawOverPhotosMode
                               ? "Modo lápiz: dibuja encima de las fotos"
-                              : "Modo editar fotos: toca una foto para moverla, escalarla o recortarla")
+                              : "Modo seleccionar fotos: toca una foto para moverla, escalarla, recortarla o duplicarla")
 
                         Button {
                             showingPaperSettings.toggle()
                         } label: {
                             Image(systemName: "doc.plaintext")
-                                .font(.system(size: 16, weight: .medium))
-                                .frame(width: 38, height: 38)
+                                .font(.system(size: 17, weight: .medium))
+                                .frame(width: 42, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .popover(isPresented: $showingPaperSettings) {
@@ -287,8 +298,9 @@ struct RootWorkspaceView: View {
                                 commandBus.addPage()
                             } label: {
                                 Image(systemName: "doc.badge.plus")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .frame(width: 38, height: 38)
+                                    .font(.system(size: 17, weight: .medium))
+                                    .frame(width: 42, height: 42)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .help("Añadir página")
@@ -296,12 +308,16 @@ struct RootWorkspaceView: View {
 
                         Button {
                             commandBus.isToolPickerVisible.toggle()
+                            if commandBus.isToolPickerVisible {
+                                commandBus.restorePencilResponder()
+                            }
                         } label: {
                             Image(systemName: commandBus.isToolPickerVisible
                                   ? "pencil.tip.crop.circle.fill"
                                   : "pencil.tip.crop.circle")
-                                .font(.system(size: 17, weight: .medium))
-                                .frame(width: 38, height: 38)
+                                .font(.system(size: 18, weight: .medium))
+                                .frame(width: 44, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help("Mostrar u ocultar la paleta de Apple Pencil")
@@ -310,8 +326,9 @@ struct RootWorkspaceView: View {
                             exportPDF(for: activeNotebook)
                         } label: {
                             Image(systemName: "square.and.arrow.up")
-                                .font(.system(size: 16, weight: .medium))
-                                .frame(width: 38, height: 38)
+                                .font(.system(size: 17, weight: .medium))
+                                .frame(width: 42, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help("Exportar PDF")
@@ -329,21 +346,23 @@ struct RootWorkspaceView: View {
                 if !commandBus.drawOverPhotosMode {
                     Button {
                         commandBus.drawOverPhotosMode = true
+                        commandBus.restorePencilResponder()
                     } label: {
                         Label("Editando fotos · volver al lápiz", systemImage: "hand.point.up.left.fill")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .foregroundStyle(Color.orange)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .contentShape(Capsule())
+                            .liquidGlassCapsule(interactive: true)
                     }
                     .buttonStyle(.plain)
-                    .liquidGlassCapsule(interactive: true)
                 }
 
                 if notebook.paperConfig.layoutMode == .paginated && commandBus.totalPages > 1 {
                     Text("\(commandBus.currentPageIndex) / \(commandBus.totalPages)")
                         .font(.caption.monospacedDigit().weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .liquidGlassCapsule()
@@ -361,10 +380,11 @@ struct RootWorkspaceView: View {
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
+                        .contentShape(Capsule())
+                        .liquidGlassCapsule(interactive: true)
                     }
                     .buttonStyle(.plain)
-                    .liquidGlassCapsule(interactive: true)
-                    .help("Encajar al ancho de pantalla")
+                    .help("Encajar al 100% del ancho de pantalla")
                 }
             }
         }
@@ -392,6 +412,7 @@ struct RootWorkspaceView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
+                    .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .liquidGlassCapsule(interactive: true, tint: Color.white.opacity(0.16))
@@ -402,7 +423,7 @@ struct RootWorkspaceView: View {
 
     private func exportPDF(for notebook: Notebook) {
         if let url = PDFExporter.export(notebook: notebook, store: store) {
-            exportedPDF = ExportedPDFItem(url: url)
+            IPadSharePresenter.present(url: url)
         }
     }
 }

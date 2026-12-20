@@ -385,6 +385,14 @@ final class LibraryStore {
         scheduleSave()
     }
 
+    func setInfinitePageHeight(notebookID: UUID, pageID: UUID, newHeight: CGFloat) {
+        guard let idx = notebooks.firstIndex(where: { $0.id == notebookID }),
+              let pIdx = notebooks[idx].pages.firstIndex(where: { $0.id == pageID })
+        else { return }
+        notebooks[idx].pages[pIdx].height = newHeight
+        scheduleSave()
+    }
+
     func loadDrawing(notebookID: UUID, pageID: UUID) -> PKDrawing {
         let url = pagesDirectory(for: notebookID).appendingPathComponent("\(pageID.uuidString).drawing")
         guard let data = try? Data(contentsOf: url),

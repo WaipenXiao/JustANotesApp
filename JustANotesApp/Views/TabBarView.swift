@@ -23,11 +23,12 @@ struct TabBarView: View {
                     Button(action: onNewNotebook) {
                         Image(systemName: "plus")
                             .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 26, height: 26)
+                            .foregroundStyle(Color.primary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                            .liquidGlassCapsule(interactive: true)
                     }
                     .buttonStyle(.plain)
-                    .liquidGlassCapsule(interactive: true)
                     .help("Nuevo cuaderno")
                 }
                 .padding(.vertical, 2)

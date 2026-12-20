@@ -6,17 +6,16 @@ protocol InteractivePhotoViewDelegate: AnyObject {
     func photoViewDidEndInteractiveGesture(_ view: InteractivePhotoView)
     func photoViewDidChangeLogicalFrame(_ view: InteractivePhotoView, newLogicalFrame: CGRect, committed: Bool)
     func photoViewDidRequestCrop(_ view: InteractivePhotoView)
+    func photoViewDidRequestDuplicate(_ view: InteractivePhotoView)
     func photoViewDidRequestDelete(_ view: InteractivePhotoView)
-    func photoViewDidRequestBringToFront(_ view: InteractivePhotoView)
 }
 
+/// Interactive photo view living directly in PKCanvasView's zooming coordinate space (`item.frame`).
+/// Scales and pans at 120Hz GPU lockstep with PencilKit ink with zero delay.
 final class InteractivePhotoView: UIView {
     let itemID: UUID
     private(set) var item: CanvasImageItem
     weak var delegate: InteractivePhotoViewDelegate?
-
-    private var currentZoomScale: CGFloat = 1.0
-    private var currentContentOffset: CGPoint = .zero
 
     private let imageView = UIImageView()
     private let borderLayer = CAShapeLayer()
@@ -35,32 +34,28 @@ final class InteractivePhotoView: UIView {
         }
     }
 
-    init(item: CanvasImageItem, sourceImage: UIImage?, zoomScale: CGFloat, contentOffset: CGPoint) {
+    init(item: CanvasImageItem, sourceImage: UIImage?) {
         self.itemID = item.id
         self.item = item
         self.sourceImage = sourceImage
-        self.currentZoomScale = max(0.05, zoomScale)
-        self.currentContentOffset = contentOffset
-        super.init(frame: .zero)
+        super.init(frame: item.frame)
 
         clipsToBounds = false
         backgroundColor = .clear
 
         imageView.contentMode = .scaleToFill
         imageView.clipsToBounds = true
-        imageView.layer.cornerRadius = 4
         addSubview(imageView)
 
         borderLayer.fillColor = UIColor.clear.cgColor
         borderLayer.strokeColor = UIColor.white.cgColor
-        borderLayer.lineWidth = 2
+        borderLayer.lineWidth = 1.5
         layer.addSublayer(borderLayer)
 
         setupHandles()
         setupActionBar()
         setupGestures()
         refreshImage()
-        syncViewport(zoomScale: zoomScale, contentOffset: contentOffset)
         updateSelectionAppearance()
     }
 
@@ -69,26 +64,14 @@ final class InteractivePhotoView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(item: CanvasImageItem, sourceImage: UIImage?, zoomScale: CGFloat, contentOffset: CGPoint) {
+    func update(item: CanvasImageItem, sourceImage: UIImage?) {
         self.item = item
         if let sourceImage {
             self.sourceImage = sourceImage
         }
+        self.frame = item.frame
         refreshImage()
-        syncViewport(zoomScale: zoomScale, contentOffset: contentOffset)
         setNeedsLayout()
-    }
-
-    func syncViewport(zoomScale: CGFloat, contentOffset: CGPoint) {
-        self.currentZoomScale = max(0.05, zoomScale)
-        self.currentContentOffset = contentOffset
-        let f = item.frame
-        self.frame = CGRect(
-            x: f.origin.x * currentZoomScale - contentOffset.x,
-            y: f.origin.y * currentZoomScale - contentOffset.y,
-            width: f.width * currentZoomScale,
-            height: f.height * currentZoomScale
-        )
     }
 
     private func refreshImage() {
@@ -104,12 +87,12 @@ final class InteractivePhotoView: UIView {
             let handle = UIView()
             handle.tag = idx
             handle.backgroundColor = .white
-            handle.layer.borderColor = UIColor.black.withAlphaComponent(0.7).cgColor
-            handle.layer.borderWidth = 1.5
-            handle.layer.cornerRadius = 10
+            handle.layer.borderColor = UIColor.black.withAlphaComponent(0.75).cgColor
+            handle.layer.borderWidth = 1.2
+            handle.layer.cornerRadius = 8
             handle.layer.shadowColor = UIColor.black.cgColor
-            handle.layer.shadowOpacity = 0.35
-            handle.layer.shadowRadius = 4
+            handle.layer.shadowOpacity = 0.30
+            handle.layer.shadowRadius = 2
             handle.layer.shadowOffset = .zero
 
             let pan = UIPanGestureRecognizer(target: self, action: #selector(handleCornerResize(_:)))
@@ -120,10 +103,10 @@ final class InteractivePhotoView: UIView {
     }
 
     private func setupActionBar() {
-        actionBarBackground.layer.cornerRadius = 17
+        actionBarBackground.layer.cornerRadius = 15
         actionBarBackground.clipsToBounds = true
         actionBarBackground.layer.borderWidth = 0.5
-        actionBarBackground.layer.borderColor = UIColor.white.withAlphaComponent(0.25).cgColor
+        actionBarBackground.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
         addSubview(actionBarBackground)
 
         actionBar.axis = .horizontal
@@ -140,22 +123,22 @@ final class InteractivePhotoView: UIView {
         ])
 
         let cropBtn = makeActionButton(systemName: "crop", tint: .white, action: #selector(onCropTapped))
-        let frontBtn = makeActionButton(systemName: "square.3.layers.3d.top.filled", tint: .white, action: #selector(onBringFrontTapped))
+        let dupBtn = makeActionButton(systemName: "plus.square.on.square", tint: .white, action: #selector(onDuplicateTapped))
         let deleteBtn = makeActionButton(systemName: "trash", tint: .systemRed, action: #selector(onDeleteTapped))
 
         actionBar.addArrangedSubview(cropBtn)
-        actionBar.addArrangedSubview(frontBtn)
+        actionBar.addArrangedSubview(dupBtn)
         actionBar.addArrangedSubview(deleteBtn)
     }
 
     private func makeActionButton(systemName: String, tint: UIColor, action: Selector) -> UIButton {
         let btn = UIButton(type: .system)
-        let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        let config = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
         btn.setImage(UIImage(systemName: systemName, withConfiguration: config), for: .normal)
         btn.tintColor = tint
         btn.addTarget(self, action: action, for: .touchUpInside)
-        btn.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        btn.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        btn.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        btn.heightAnchor.constraint(equalToConstant: 26).isActive = true
         return btn
     }
 
@@ -170,9 +153,9 @@ final class InteractivePhotoView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         imageView.frame = bounds
-        borderLayer.path = UIBezierPath(roundedRect: bounds, cornerRadius: 4).cgPath
+        borderLayer.path = UIBezierPath(rect: bounds).cgPath
 
-        let handleSize: CGFloat = 20
+        let handleSize: CGFloat = 16
         let half = handleSize / 2
         let corners: [CGPoint] = [
             CGPoint(x: 0, y: 0),
@@ -184,21 +167,21 @@ final class InteractivePhotoView: UIView {
             cornerHandles[i].frame = CGRect(x: pt.x - half, y: pt.y - half, width: handleSize, height: handleSize)
         }
 
-        let barWidth: CGFloat = 124
-        let barHeight: CGFloat = 38
+        let barWidth: CGFloat = 112
+        let barHeight: CGFloat = 34
         actionBarBackground.frame = CGRect(
             x: (bounds.width - barWidth) / 2,
-            y: bounds.minY - barHeight - 10,
+            y: bounds.minY - barHeight - 8,
             width: barWidth,
             height: barHeight
         )
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        if bounds.insetBy(dx: -14, dy: -14).contains(point) {
+        if bounds.insetBy(dx: -12, dy: -12).contains(point) {
             return true
         }
-        if isSelected && actionBarBackground.frame.insetBy(dx: -8, dy: -8).contains(point) {
+        if isSelected && actionBarBackground.frame.insetBy(dx: -6, dy: -6).contains(point) {
             return true
         }
         return false
@@ -218,7 +201,6 @@ final class InteractivePhotoView: UIView {
 
     @objc private func onDragMove(_ gesture: UIPanGestureRecognizer) {
         guard let superview else { return }
-        let z = max(0.05, currentZoomScale)
         let translation = gesture.translation(in: superview)
         switch gesture.state {
         case .began:
@@ -227,10 +209,10 @@ final class InteractivePhotoView: UIView {
             panStartLogicalFrame = item.frame
         case .changed:
             var next = panStartLogicalFrame
-            next.origin.x += translation.x / z
-            next.origin.y += translation.y / z
+            next.origin.x += translation.x
+            next.origin.y += translation.y
             item.frame = next
-            syncViewport(zoomScale: currentZoomScale, contentOffset: currentContentOffset)
+            frame = next
             delegate?.photoViewDidChangeLogicalFrame(self, newLogicalFrame: next, committed: false)
         case .ended, .cancelled:
             delegate?.photoViewDidChangeLogicalFrame(self, newLogicalFrame: item.frame, committed: true)
@@ -242,9 +224,8 @@ final class InteractivePhotoView: UIView {
 
     @objc private func handleCornerResize(_ gesture: UIPanGestureRecognizer) {
         guard let superview, let handle = gesture.view else { return }
-        let z = max(0.05, currentZoomScale)
         let translation = gesture.translation(in: superview)
-        let dx = translation.x / z
+        let dx = translation.x
         switch gesture.state {
         case .began:
             delegate?.photoViewDidBeginInteractiveGesture(self)
@@ -277,7 +258,7 @@ final class InteractivePhotoView: UIView {
             }
 
             item.frame = next
-            syncViewport(zoomScale: currentZoomScale, contentOffset: currentContentOffset)
+            frame = next
             delegate?.photoViewDidChangeLogicalFrame(self, newLogicalFrame: next, committed: false)
         case .ended, .cancelled:
             delegate?.photoViewDidChangeLogicalFrame(self, newLogicalFrame: item.frame, committed: true)
@@ -291,11 +272,13 @@ final class InteractivePhotoView: UIView {
         delegate?.photoViewDidRequestCrop(self)
     }
 
-    @objc private func onBringFrontTapped() {
-        delegate?.photoViewDidRequestBringToFront(self)
+    @objc private func onDuplicateTapped() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        delegate?.photoViewDidRequestDuplicate(self)
     }
 
     @objc private func onDeleteTapped() {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         delegate?.photoViewDidRequestDelete(self)
     }
 }
