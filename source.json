@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.16",
-      "versionDate": "2026-12-20T18:33:49Z",
-      "versionDescription": "Apply .glassEffect directly on tool bar and Squeeze arc containers so icons render crisply in front of Liquid Glass",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.16/JustANotesApp.ipa",
-      "size": 1124225,
+      "version": "1.0.18",
+      "versionDate": "2026-12-20T19:48:43Z",
+      "versionDescription": "Fix UIGestureRecognizerSubclass import and remove duplicate section in DockToolSlotEditorView",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.18/JustANotesApp.ipa",
+      "size": 1159045,
       "versions": [
+        {
+          "version": "1.0.18",
+          "buildVersion": "18",
+          "date": "2026-12-20T19:48:43Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.18/JustANotesApp.ipa",
+          "size": 1159045,
+          "sha256": "ead97ab3302c8987df676b740f44e5b76aa6bcd4186dc44651f8af8ce79f8b86",
+          "minOSVersion": "26.0",
+          "localizedDescription": "Fix UIGestureRecognizerSubclass import and remove duplicate section in DockToolSlotEditorView"
+        },
         {
           "version": "1.0.16",
           "buildVersion": "16",
