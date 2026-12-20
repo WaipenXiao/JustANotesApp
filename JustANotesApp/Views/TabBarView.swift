@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Slim monochrome Liquid Glass Chrome-style tab strip for instant switching between open notebooks.
+/// Notebooks are created strictly from the folder sidebar (no '+' button here).
 struct TabBarView: View {
     let store: LibraryStore
-    let onNewNotebook: () -> Void
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -19,17 +19,6 @@ struct TabBarView: View {
                             )
                         }
                     }
-
-                    Button(action: onNewNotebook) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(Color.primary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Circle())
-                            .liquidGlassCapsule(interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Nuevo cuaderno")
                 }
                 .padding(.vertical, 2)
             }
@@ -62,7 +51,7 @@ private struct TabChip: View {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.secondary)
                     .frame(width: 16, height: 16)
                     .contentShape(Circle())
             }

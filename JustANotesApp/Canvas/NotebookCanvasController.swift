@@ -29,6 +29,35 @@ final class JustACanvasView: PKCanvasView {
         return super.canPerformAction(action, withSender: sender)
     }
 
+    override func didAddSubview(_ subview: UIView) {
+        super.didAddSubview(subview)
+        updateSelectionTapSuppression()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateSelectionTapSuppression()
+    }
+
+    /// Disables PencilKit's internal single-finger tap gesture that triggers the "Select All | Insert Space"
+    /// edit menu whenever the active tool is NOT the Lasso tool.
+    func updateSelectionTapSuppression() {
+        let isLasso = (tool is PKLassoTool)
+        func walk(_ v: UIView) {
+            for gr in v.gestureRecognizers ?? [] {
+                if let tap = gr as? UITapGestureRecognizer,
+                   tap.numberOfTapsRequired == 1,
+                   tap.numberOfTouchesRequired == 1 {
+                    tap.isEnabled = isLasso
+                }
+            }
+            for sub in v.subviews {
+                walk(sub)
+            }
+        }
+        walk(self)
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if !drawOverPhotosMode, let photos = photosContainerView {
             let pInPhotos = convert(point, to: photos)
@@ -62,6 +91,8 @@ final class CanvasCommandBus {
     var isSnappedToWidth: Bool = true
     var currentPageIndex: Int = 1
     var totalPages: Int = 1
+    /// Bottom clearance needed when Apple's floating PKToolPicker pill rests in the bottom-left corner.
+    var toolPickerLeftBottomInset: CGFloat = 0
 
     var currentToolWidth: CGFloat = 2.4
     var currentToolColorHex: String = "#FFFFFF"
@@ -345,6 +376,8 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         if !canvasView.isFirstResponder {
             canvasView.becomeFirstResponder()
         }
+        canvasView.updateSelectionTapSuppression()
+        updateToolPickerSidebarClearance()
         syncToolMetadataToBus()
         refreshCommandBusState()
     }
@@ -467,7 +500,7 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
             canvasView.contentInset = desired
         }
 
-        if z <= fitToWidthZoomScale + 0.005 {
+        if !canvasView.isZooming && !canvasView.isZoomBouncing && z <= fitToWidthZoomScale + 0.005 {
             let lockedX = -horizontalInset
             if abs(canvasView.contentOffset.x - lockedX) > 0.5 {
                 canvasView.contentOffset.x = lockedX
@@ -539,14 +572,14 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         let fit = fitToWidthZoomScale
         let relDiff = abs(scrollView.zoomScale - fit) / max(0.001, fit)
 
-        if relDiff < 0.025 {
+        if relDiff < 0.03 {
             if !hasFiredCrossHaptic {
-                snapHaptic.impactOccurred(intensity: 0.65)
+                snapHaptic.impactOccurred(intensity: 0.7)
                 hasFiredCrossHaptic = true
             }
             isCurrentlySnappedToWidth = true
         } else {
-            if relDiff > 0.06 {
+            if relDiff > 0.08 {
                 hasFiredCrossHaptic = false
             }
             isCurrentlySnappedToWidth = false
@@ -559,7 +592,8 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         let fit = fitToWidthZoomScale
         let relDiff = abs(scale - fit) / max(0.001, fit)
-        if relDiff <= 0.055 {
+        // Generous ±8% magnetic snap window: release anywhere near 100% and smoothly lock right to 100.0%
+        if relDiff <= 0.08 {
             scrollView.setZoomScale(fit, animated: true)
             isCurrentlySnappedToWidth = true
             if !hasFiredCrossHaptic {
@@ -569,12 +603,20 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
             isCurrentlySnappedToWidth = false
         }
         updateInsetsAndSyncGPUStage()
+        // Smoothly center horizontally once pinch finishes if at or below 100% width
+        if scrollView.zoomScale <= fit + 0.005 {
+            let lockedX = -scrollView.contentInset.left
+            if abs(scrollView.contentOffset.x - lockedX) > 0.5 {
+                scrollView.setContentOffset(CGPoint(x: lockedX, y: scrollView.contentOffset.y), animated: true)
+            }
+        }
         documentPaperView.updateLineCrispness(forZoom: scrollView.zoomScale)
         refreshCommandBusState()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if scrollView.zoomScale <= fitToWidthZoomScale + 0.005 {
+        // Strictly lock horizontal axis ONLY while scrolling (NEVER mid-pinch so zooming never jumps!)
+        if !scrollView.isZooming && !scrollView.isZoomBouncing && scrollView.zoomScale <= fitToWidthZoomScale + 0.005 {
             let lockedX = -scrollView.contentInset.left
             if abs(scrollView.contentOffset.x - lockedX) > 0.5 {
                 scrollView.contentOffset.x = lockedX
@@ -641,8 +683,26 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         if !(selected is PKEraserTool) {
             lastNonEraserTool = selected
         }
+        canvasView.updateSelectionTapSuppression()
         if isActiveTab {
             syncToolMetadataToBus()
+        }
+    }
+
+    func toolPickerFramesObscuredDidChange(_ toolPicker: PKToolPicker) {
+        updateToolPickerSidebarClearance()
+    }
+
+    private func updateToolPickerSidebarClearance() {
+        guard isActiveTab, view.bounds.height > 100 else { return }
+        let obscured = toolPicker.frameObscured(in: view)
+        if !obscured.isNull && !obscured.isEmpty && obscured.minX < 308 && obscured.maxY > view.bounds.height - 160 {
+            let needed = max(0, view.bounds.height - obscured.minY + 12)
+            if abs(commandBus.toolPickerLeftBottomInset - needed) > 2 {
+                commandBus.toolPickerLeftBottomInset = needed
+            }
+        } else if commandBus.toolPickerLeftBottomInset != 0 {
+            commandBus.toolPickerLeftBottomInset = 0
         }
     }
 

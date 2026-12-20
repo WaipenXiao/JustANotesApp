@@ -1,0 +1,96 @@
+# JustANotesApp — Project Brain (`AGENTS.md`)
+
+## 1. Product Vision & User Preferences
+**JustANotesApp** is a personal, native **iPadOS 26** handwritten note-taking app built specifically for an **iPad Pro M4 + Apple Pencil Pro**, designed as a minimalist **"Apple Notes+"**:
+- **Zero bloat:** Only notebooks and nested folders. No AI buttons, no checklists, no tables, no "Quick Note", no PDF import clutter.
+- **Visual design:**
+  - Pure dark OLED aesthetic (`#000000` paper default on `#1A1A1D` desk surround so page edges are unmistakable), **flat paper with NO border, NO shadow, NO rounded corners** (clean Freenotes-style sheet).
+  - **No blue app accent:** `AccentColor` is pure monochrome white (`#FFFFFF`); only the user's chosen folder colors appear subtly tinted in the sidebar.
+  - **Single floating Liquid Glass drop sidebar** positioned *over* the left side of the open notebook so ink strokes and paper refract behind it. Single vertical column with expandable nested folders, subfolders, and plain minimalist notebook rows (no individual glass boxes per notebook). Notebooks are created strictly from the folder sidebar (no `+` button in the top tab bar).
+  - **100% genuine Apple PencilKit UI:** Uses Apple's real **`PKToolPicker`** (always active — no toggle button) + Apple's real curved **Apple Pencil Pro Squeeze arc** + native Apple Lasso, hover shadow, barrel roll gyroscope, and double-tap.
+  - **Slim Chrome-style top tab strip** for instant switching between open notebooks preserving per-tab scroll/zoom/undo state.
+  - **Centered floating Liquid Glass top bar** with Undo/Redo on the left and a dead-center capsule containing: exact pen width (`±0.1` stepper + direct numeric field + 8 adaptive OLED/Light color presets + RGB picker + persisted auto-return eraser toggle defaulting to `ON`), Insert Photo (Camera / Library / Clipboard Paste), Pencil-over-Photo vs Image-Edit toggle, Paper Settings, Add Page (paginated mode only), and Export PDF.
+- **Paper & Zoom behavior:**
+  - Paper sizes: **A2, A3, A4, A5** (ISO 216 pt dimensions).
+  - Layout modes: **Paginated** or **Infinite Vertical** (starts at `1.5×` page height, progressively grows by `+0.75×` page height after lifting the Pencil when writing near the bottom — never a 2D whiteboard, never resized mid-stroke).
+  - Configurable background color (pure OLED black default + presets + RGB) and ruled lines (enabled, color, opacity, spacing).
+  - **Zoom:** Exact `100.0%` edge-to-edge screen width fit (`view.bounds.width / paperWidth`, `0pt` side gap). Strictly vertical scrolling when `zoomScale <= 100%`; free X+Y panning when `> 100%`. Crisp haptic click when crossing 100% and smooth magnetic lock within `±8%` on pinch release.
+- **Storage & Export:**
+  - Stored locally inside `Documents/` (`UIFileSharingEnabled = YES`, `LSSupportsOpeningDocumentsInPlace = YES`) so notebooks and exported PDFs are visible directly in Apple's **Files** app.
+  - PDF export slices infinite pages cleanly into standard paper-sized PDF pages and presents `UIActivityViewController` via `IPadSharePresenter` with an explicit iPad `popoverPresentationController` anchor.
+
+---
+
+## 2. Development & Deployment Environment (Arch Linux -> Cloud macOS -> iPad Pro M4)
+The user develops on an **ASUS ROG Zephyrus G14 (2024) running Arch Linux (no MacBook)**.
+
+- **GitHub Secondary Repo (Public, unlimited free `macos-26` minutes):**
+  - Repo: `https://github.com/WaipenXiao/JustANotesApp`
+  - Isolated repo-only SSH deploy key: `.git/id_justanotesapp_ed25519` (configured via local `git config core.sshCommand` and `user.name = WaipenXiao`; never touches `~/.ssh` or the user's primary GitHub account).
+- **Automated Cloud Build Pipeline (`.github/workflows/build-ipa.yml`):**
+  - Runs on GitHub-hosted **`macos-26`** (Apple Silicon with **Xcode 26**).
+  - Uses **XcodeGen** (`project.yml`) + `Scripts/stamp_version.py` (`MARKETING_VERSION = 1.0.<run_number>`, `CURRENT_PROJECT_VERSION = <run_number>`).
+  - Builds unsigned Release `.app` (`CODE_SIGNING_ALLOWED=NO`), packages `JustANotesApp.ipa`, creates GitHub Release `v1.0.<run_number>`, and updates `source.json` on the `feed` branch via `Scripts/update_sidestore_source.py`.
+  - SideStore source feed URL: `https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/feed/source.json`.
+- **Installing `.ipa` from Arch Linux onto iPad Pro M4:**
+  - `usbmuxd` + `libimobiledevice` installed and active (`systemctl is-active usbmuxd` → `active`).
+  - Permanent fixed **`iloader`** installed at `~/.local/opt/iloader`, wrapper `~/.local/bin/iloader`, desktop entry `~/.local/share/applications/iloader.desktop` (with conflicting Ubuntu `libwayland-*.so*` removed and `WEBKIT_DISABLE_DMABUF_RENDERER=1` set so it runs cleanly on Arch KDE/Wayland).
+  - Standard iteration loop:
+    1. Edit Swift files locally → `git add -A && git commit && git push origin main`.
+    2. Wait ~75–85s and check `https://api.github.com/repos/WaipenXiao/JustANotesApp/actions/runs?per_page=3` (with `Cache-Control: no-cache`).
+    3. Download the new `.ipa` directly to `/home/anrema/Documents/Proj/NoteTakingApp/JustANotesApp.ipa` (gitignored) so the user clicks **Install IPA** in `iloader` in 10 seconds without touching a terminal.
+
+---
+
+## 3. Architecture & File Map
+```
+project.yml                                      # XcodeGen spec (iOS 26.0, SWIFT_VERSION 5.0, iPad-only)
+.github/workflows/build-ipa.yml                  # macos-26 Xcode 26 CI -> Release IPA -> SideStore feed
+Scripts/stamp_version.py                         # Stamps MARKETING_VERSION & build number into project.yml
+Scripts/update_sidestore_source.py               # Maintains SideStore v2 source.json on `feed` branch
+JustANotesApp/
+├── Info.plist                                   # File Sharing, Camera, Photos, iPad orientations
+├── Assets.xcassets/                             # AccentColor (#FFFFFF), LaunchBackground (#000000), AppIcon
+├── App/
+│   ├── JustANotesApp.swift                      # @main entry point (.preferredColorScheme(.dark))
+│   └── RootWorkspaceView.swift                  # Full-bleed canvas ZStack, centered floating Liquid Glass top bar, floating sidebar drop
+├── Models/
+│   ├── ColorHex.swift                           # Hex <-> UIColor/Color + relativeLuminance
+│   ├── FolderItem.swift                         # Nested folders (default warm gold #FFD60A)
+│   ├── PaperConfig.swift                        # PaperSize (A2-A5), LayoutMode (paginated/infiniteVertical), RuledLinesConfig
+│   ├── CanvasImageItem.swift                    # Logical frame, normalized cropRect, zIndex, asset filename
+│   ├── Notebook.swift                           # Notebook + NotePageMetadata
+│   └── ToolModels.swift                         # ColorPalettePreference + 8 curated OLED/Light color presets
+├── Storage/
+│   ├── LibraryStore.swift                       # @Observable Documents/ persistence, folders/notebooks CRUD, tabs
+│   └── PDFExporter.swift                        # Sliced multi-page PDF rendering (background, ruled lines, cropped photos, PKDrawing)
+├── Canvas/
+│   ├── PaperBackdropView.swift                  # DocumentPaperView: flat UIView sheets + vector CAShapeLayer ruled lines
+│   ├── InteractivePhotoOverlay.swift            # Drag, proportional corner resize, crop/duplicate/delete floating bar
+│   ├── NotebookCanvasController.swift           # JustACanvasView, CanvasCommandBus, GPU-synced documentStageView + PKCanvasView + PKToolPicker
+│   └── NotebookCanvasRepresentable.swift        # UIViewControllerRepresentable bridge
+└── Views/
+    ├── GlassHelpers.swift                       # iPadOS 26 .glassEffect helpers (.liquidGlassCapsule / .liquidGlassCard)
+    ├── SidebarView.swift                        # Giant floating Liquid Glass sidebar drop + drag & drop
+    ├── TabBarView.swift                         # Slim monochrome Chrome-style open-notebook tabs
+    ├── PrecisePenPopover.swift                  # Direct numeric width + ±0.1 steppers + 8 presets + RGB + persisted auto-return eraser
+    ├── NewNotebookSheet.swift                   # Notebook creation sheet with live mini preview
+    ├── PaperSettingsPopover.swift               # Live paper customization popover
+    ├── FolderEditorSheet.swift                  # Create/edit/move folder sheets
+    └── CameraAndShareHelpers.swift              # CameraPickerView, IPadSharePresenter, interactive ImageCropSheet
+```
+
+---
+
+## 4. Critical Technical Gotchas (Do NOT Repeat!)
+1. **Never wrap `PKCanvasView` inside an outer zooming `UIScrollView`:** Stretching `PKCanvasView` externally makes strokes blurry. Always let `PKCanvasView` itself be the zooming `UIScrollView`.
+2. **Never rely on inserting paper views into `PKCanvasView.subviews` (`PKTiledView`) on iPadOS 26, AND never use `isOpaque = true` on `PKCanvasView`:** Both make the paper invisible. Always keep `canvasView.isOpaque = false`, `canvasView.backgroundColor = .clear`, and render `documentStageView` (holding `DocumentPaperView` + `photosContainerView`) as a **sibling strictly behind `canvasView`** synchronized via `CATransaction.setDisableActions(true)` + `CATransform3DMakeAffineTransform(scale.concatenating(translate))` for 0ms GPU-locked zoom/pan!
+3. **Never mutate `scrollView.zoomScale` or `scrollView.contentOffset.x` while `scrollView.isZooming == true`:** Overwriting `zoomScale` traps the user's pinch; overwriting `contentOffset.x` mid-pinch causes sudden zoom jumps at 100%. Only fire haptic feedback during `scrollViewDidZoom`, perform magnetic snap (`±8%`) in `scrollViewDidEndZooming`, and lock `contentOffset.x` only when `!scrollView.isZooming && !scrollView.isZoomBouncing`.
+4. **Eliminate `"Select All | Insert Space"` popup:** Both override `canPerformAction` on `JustACanvasView` AND disable internal 1-finger single-tap `UITapGestureRecognizer`s inside `PKCanvasView` whenever `!(tool is PKLassoTool)`. Also put `.background(Color.black.opacity(0.001)).onTapGesture {}` on floating SwiftUI overlays (like `SidebarView`) so taps never bleed through to `PKCanvasView`.
+5. **Keep Apple Pencil Pro Squeeze & Double-Tap always alive:** Attach a `UIHoverGestureRecognizer` on `canvasView` + restore `canvasView.becomeFirstResponder()` after every sheet/popover dismisses.
+6. **Image Edit Mode (`drawOverPhotosMode == false`):** Explicitly set `canvasView.drawingGestureRecognizer.isEnabled = commandBus.drawOverPhotosMode` so touching outside an image never draws ink.
+7. **iPadOS 26 Liquid Glass `Button` touch targets:** Put `.frame(width: 44, height: 44).contentShape(Circle()/Rectangle())` and `.liquidGlassCapsule(interactive: true)` **inside** `Button`'s `label:` (never wrap `.liquidGlassCapsule(interactive: true)` *outside* a `.buttonStyle(.plain)` button, or taps can be swallowed).
+8. **iPadOS `UIActivityViewController` sharing:** Never present `UIActivityViewController` in a bare SwiftUI `.sheet`; always use `IPadSharePresenter` with an explicit `popoverPresentationController.sourceView` / `sourceRect`, and slice tall infinite canvases into standard page heights when rendering PDFs to prevent OOM crashes.
+9. **XcodeGen `project.yml`:** Omit the `info:` block when maintaining a custom `JustANotesApp/Info.plist` (use `INFOPLIST_FILE: JustANotesApp/Info.plist` in `settings.base` instead), otherwise XcodeGen overwrites `Info.plist`.
+10. **SwiftUI ternary `.foregroundStyle`:** Always use matching concrete types (e.g. `Color.primary : Color.secondary.opacity(0.4)`, never `.primary : .secondary.opacity(0.4)` or `.white : .secondary`).
+11. **`PKToolPicker` positioning:** Apple does not provide a public API to restrict where `PKToolPicker` floats inside a window; instead, observe `toolPickerFramesObscuredDidChange` and dynamically adjust `commandBus.toolPickerLeftBottomInset` so the floating Liquid Glass sidebar glides cleanly above Apple's minimized Pencil pill whenever it is parked on the bottom-left.

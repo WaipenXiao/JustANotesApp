@@ -47,13 +47,7 @@ struct RootWorkspaceView: View {
             VStack(alignment: .leading, spacing: 8) {
                 floatingTopBar
                 if !store.openTabIDs.isEmpty {
-                    TabBarView(
-                        store: store,
-                        onNewNotebook: {
-                            newNotebookInitialFolderID = store.activeNotebook?.folderID
-                            showingNewNotebookSheet = true
-                        }
-                    )
+                    TabBarView(store: store)
                 }
 
                 if let activeNotebook = store.activeNotebook {
@@ -89,7 +83,8 @@ struct RootWorkspaceView: View {
                 )
                 .padding(.leading, 12)
                 .padding(.top, 10)
-                .padding(.bottom, 14)
+                .padding(.bottom, max(14, commandBus.toolPickerLeftBottomInset))
+                .animation(.snappy(duration: 0.22), value: commandBus.toolPickerLeftBottomInset)
                 .transition(.move(edge: .leading).combined(with: .opacity))
                 .zIndex(30)
             }
@@ -146,58 +141,60 @@ struct RootWorkspaceView: View {
 
     private var floatingTopBar: some View {
         GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
+            ZStack {
                 // Leading cluster: Sidebar drop toggle + Undo / Redo capsule
-                if !isSidebarPresented {
-                    Button {
-                        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                            isSidebarPresented = true
-                        }
-                    } label: {
-                        Image(systemName: "sidebar.left")
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(Color.primary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                            .liquidGlassCapsule(interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Mostrar carpetas")
-                }
-
-                if store.activeNotebook != nil {
-                    HStack(spacing: 2) {
+                HStack(spacing: 10) {
+                    if !isSidebarPresented {
                         Button {
-                            commandBus.undo()
+                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                isSidebarPresented = true
+                            }
                         } label: {
-                            Image(systemName: "arrow.uturn.backward")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(commandBus.canUndo ? Color.primary : Color.secondary.opacity(0.4))
-                                .frame(width: 42, height: 42)
-                                .contentShape(Rectangle())
+                            Image(systemName: "sidebar.left")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(Color.primary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                                .liquidGlassCapsule(interactive: true)
                         }
                         .buttonStyle(.plain)
-                        .disabled(!commandBus.canUndo)
-
-                        Button {
-                            commandBus.redo()
-                        } label: {
-                            Image(systemName: "arrow.uturn.forward")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(commandBus.canRedo ? Color.primary : Color.secondary.opacity(0.4))
-                                .frame(width: 42, height: 42)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!commandBus.canRedo)
+                        .help("Mostrar carpetas")
                     }
-                    .padding(.horizontal, 4)
-                    .liquidGlassCapsule()
+
+                    if store.activeNotebook != nil {
+                        HStack(spacing: 2) {
+                            Button {
+                                commandBus.undo()
+                            } label: {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(commandBus.canUndo ? Color.primary : Color.secondary.opacity(0.4))
+                                    .frame(width: 42, height: 42)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!commandBus.canUndo)
+
+                            Button {
+                                commandBus.redo()
+                            } label: {
+                                Image(systemName: "arrow.uturn.forward")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(commandBus.canRedo ? Color.primary : Color.secondary.opacity(0.4))
+                                    .frame(width: 42, height: 42)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!commandBus.canRedo)
+                        }
+                        .padding(.horizontal, 4)
+                        .liquidGlassCapsule()
+                    }
+
+                    Spacer(minLength: 0)
                 }
 
-                Spacer(minLength: 8)
-
-                // Center cluster: Precise ±0.1 width, Photos, Draw-over-photo lock, Paper settings
+                // True dead-center Liquid Glass tools capsule (exact horizontal center!)
                 if let activeNotebook = store.activeNotebook {
                     HStack(spacing: 2) {
                         Button {
@@ -250,7 +247,7 @@ struct RootWorkspaceView: View {
                             }
                         } label: {
                             Image(systemName: "photo.badge.plus")
-                                .font(.system(size: 17, weight: .medium))
+                                .font(.system(size: 16, weight: .medium))
                                 .frame(width: 42, height: 42)
                                 .contentShape(Rectangle())
                         }
@@ -261,7 +258,7 @@ struct RootWorkspaceView: View {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         } label: {
                             Image(systemName: commandBus.drawOverPhotosMode ? "pencil.and.outline" : "hand.point.up.left.fill")
-                                .font(.system(size: 17, weight: .medium))
+                                .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(commandBus.drawOverPhotosMode ? Color.primary : Color.orange)
                                 .frame(width: 42, height: 42)
                                 .contentShape(Rectangle())
@@ -275,7 +272,7 @@ struct RootWorkspaceView: View {
                             showingPaperSettings.toggle()
                         } label: {
                             Image(systemName: "doc.plaintext")
-                                .font(.system(size: 17, weight: .medium))
+                                .font(.system(size: 16, weight: .medium))
                                 .frame(width: 42, height: 42)
                                 .contentShape(Rectangle())
                         }
@@ -289,7 +286,7 @@ struct RootWorkspaceView: View {
                                 commandBus.addPage()
                             } label: {
                                 Image(systemName: "doc.badge.plus")
-                                    .font(.system(size: 17, weight: .medium))
+                                    .font(.system(size: 16, weight: .medium))
                                     .frame(width: 42, height: 42)
                                     .contentShape(Rectangle())
                             }
@@ -301,7 +298,8 @@ struct RootWorkspaceView: View {
                             exportPDF(for: activeNotebook)
                         } label: {
                             Image(systemName: "square.and.arrow.up")
-                                .font(.system(size: 17, weight: .medium))
+                                .font(.system(size: 15, weight: .medium))
+                                .offset(y: -0.5)
                                 .frame(width: 42, height: 42)
                                 .contentShape(Rectangle())
                         }
@@ -311,9 +309,8 @@ struct RootWorkspaceView: View {
                     .padding(.horizontal, 6)
                     .liquidGlassCapsule()
                 }
-
-                Spacer(minLength: 8)
             }
+            .frame(maxWidth: .infinity)
         }
     }
 

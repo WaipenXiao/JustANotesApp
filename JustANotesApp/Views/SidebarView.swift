@@ -67,23 +67,16 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Minimal floating header inside the giant Liquid Glass drop
-            HStack(spacing: 10) {
-                Text("JustANotesApp")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
+            // Clean minimal floating header (no app title — pure icon actions)
+            HStack(spacing: 8) {
                 Button {
                     folderToCreateParentID = nil
                     showingCreateFolder = true
                 } label: {
                     Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 30, height: 30)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 36, height: 36)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -93,27 +86,29 @@ struct SidebarView: View {
                     onRequestNewNotebook(nil)
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 30, height: 30)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 36, height: 36)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help("Nuevo cuaderno")
 
+                Spacer(minLength: 4)
+
                 Button(action: onCloseSidebar) {
                     Image(systemName: "sidebar.left")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 30, height: 30)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: 36, height: 36)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help("Ocultar panel")
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
 
             Divider()
                 .overlay(Color.white.opacity(0.10))
@@ -225,6 +220,9 @@ struct SidebarView: View {
         }
         .frame(width: 284)
         .frame(maxHeight: .infinity)
+        .background(Color.black.opacity(0.001))
+        .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .onTapGesture {}
         .liquidGlassCard(cornerRadius: 28)
         .shadow(color: .black.opacity(0.45), radius: 24, x: 6, y: 10)
         .sheet(isPresented: $showingCreateFolder) {
