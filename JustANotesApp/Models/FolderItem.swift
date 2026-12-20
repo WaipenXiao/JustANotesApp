@@ -12,7 +12,7 @@ struct FolderItem: Identifiable, Codable, Hashable {
     init(
         id: UUID = UUID(),
         name: String,
-        colorHex: String = "#0A84FF",
+        colorHex: String = "#FFD60A",
         parentID: UUID? = nil,
         sortOrder: Int = 0,
         createdAt: Date = Date()

@@ -19,7 +19,7 @@ struct FolderEditorSheet: View {
         switch mode {
         case .create:
             _name = State(initialValue: "")
-            _colorHex = State(initialValue: "#0A84FF")
+            _colorHex = State(initialValue: "#FFD60A")
         case .edit(let folder):
             _name = State(initialValue: folder.name)
             _colorHex = State(initialValue: folder.colorHex)

@@ -1,41 +1,39 @@
 import SwiftUI
 
-/// Ultra-slim floating Liquid Glass Chrome-style tab strip for instant switching between open notebooks.
+/// Slim monochrome Liquid Glass Chrome-style tab strip for instant switching between open notebooks.
 struct TabBarView: View {
     let store: LibraryStore
     let onNewNotebook: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: 6) {
-                    HStack(spacing: 6) {
-                        ForEach(store.openTabIDs, id: \.self) { tabID in
-                            if let notebook = store.notebook(by: tabID) {
-                                TabChip(
-                                    notebook: notebook,
-                                    isActive: store.activeTabID == tabID,
-                                    onSelect: { store.activeTabID = tabID },
-                                    onClose: { store.closeTab(tabID) }
-                                )
-                            }
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    ForEach(store.openTabIDs, id: \.self) { tabID in
+                        if let notebook = store.notebook(by: tabID) {
+                            TabChip(
+                                notebook: notebook,
+                                isActive: store.activeTabID == tabID,
+                                onSelect: { store.activeTabID = tabID },
+                                onClose: { store.closeTab(tabID) }
+                            )
                         }
-
-                        Button(action: onNewNotebook) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .bold))
-                                .frame(width: 26, height: 26)
-                        }
-                        .buttonStyle(.plain)
-                        .liquidGlassCapsule(interactive: true)
-                        .help("Nuevo cuaderno")
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 3)
+
+                    Button(action: onNewNotebook) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(.plain)
+                    .liquidGlassCapsule(interactive: true)
+                    .help("Nuevo cuaderno")
                 }
+                .padding(.vertical, 2)
             }
         }
-        .frame(height: 36)
+        .frame(height: 34)
     }
 }
 
@@ -50,13 +48,13 @@ private struct TabChip: View {
             Circle()
                 .fill(notebook.paperConfig.backgroundColor)
                 .overlay(
-                    Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 1)
+                    Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.9)
                 )
-                .frame(width: 9, height: 9)
+                .frame(width: 8.5, height: 8.5)
 
             Text(notebook.title)
-                .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
-                .foregroundStyle(isActive ? .primary : .secondary)
+                .font(.system(size: 12.5, weight: isActive ? .semibold : .regular))
+                .foregroundStyle(isActive ? .white : .secondary)
                 .lineLimit(1)
                 .frame(maxWidth: 165, alignment: .leading)
 
@@ -64,7 +62,7 @@ private struct TabChip: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 17, height: 17)
+                    .frame(width: 16, height: 16)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -76,7 +74,7 @@ private struct TabChip: View {
         .onTapGesture(perform: onSelect)
         .liquidGlassCapsule(
             interactive: true,
-            tint: isActive ? Color.accentColor.opacity(0.30) : nil
+            tint: isActive ? Color.white.opacity(0.18) : nil
         )
     }
 }

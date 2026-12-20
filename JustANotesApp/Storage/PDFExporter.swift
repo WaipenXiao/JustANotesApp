@@ -4,8 +4,8 @@ import PencilKit
 import UIKit
 
 enum PDFExporter {
-    private static let pageHorizontalPadding: CGFloat = 18
-    private static let pageVerticalPadding: CGFloat = 24
+    private static let pageHorizontalPadding: CGFloat = 0
+    private static let pageVerticalPadding: CGFloat = 0
     private static let pageGap: CGFloat = 28
 
     static func export(notebook: Notebook, store: LibraryStore) -> URL? {

@@ -124,7 +124,7 @@ final class LibraryStore {
     }
 
     private func seedInitialWorkspace() {
-        let folder = createFolder(name: "General", colorHex: "#0A84FF", parentID: nil)
+        let folder = createFolder(name: "General", colorHex: "#FFD60A", parentID: nil)
         expandedFolderIDs.insert(folder.id)
         let config = PaperConfig(
             backgroundColorHex: "#000000",
