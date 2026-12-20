@@ -1,5 +1,6 @@
 import Observation
 import PencilKit
+import SwiftUI
 import UIKit
 
 struct CropRequest: Identifiable, Equatable {
@@ -9,19 +10,76 @@ struct CropRequest: Identifiable, Equatable {
     let item: CanvasImageItem
 }
 
+/// Custom PKCanvasView subclass that:
+/// 1. Keeps `paperBackdropView` at index 0 and `photosContainerView` at index 1 (always BELOW PencilKit's ink layer).
+/// 2. Routes touches to photos when `drawOverPhotosMode == false`, or passes 100% of touches to PencilKit when `drawOverPhotosMode == true`.
+final class JustACanvasView: PKCanvasView {
+    weak var paperBackdropView: PaperBackdropView?
+    weak var photosContainerView: UIView?
+    var drawOverPhotosMode: Bool = true
+    var onTapEmptyAreaWhileEditingPhotos: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let paper = paperBackdropView, paper.superview === self {
+            sendSubviewToBack(paper)
+            if let photos = photosContainerView, photos.superview === self {
+                insertSubview(photos, aboveSubview: paper)
+            }
+        }
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if !drawOverPhotosMode, let photos = photosContainerView {
+            let pInPhotos = convert(point, to: photos)
+            for sub in photos.subviews.reversed() {
+                let pInSub = photos.convert(pInPhotos, to: sub)
+                if let hit = sub.hitTest(pInSub, with: event) {
+                    return hit
+                }
+            }
+            onTapEmptyAreaWhileEditingPhotos?()
+        }
+        return super.hitTest(point, with: event)
+    }
+}
+
+/// Shared observable bridge between the active native PKCanvasView + Apple PKToolPicker and SwiftUI's native Liquid Glass toolbar.
 @Observable
 final class CanvasCommandBus {
     weak var activeController: NotebookCanvasController?
+
+    // Undo/Redo
     var canUndo: Bool = false
     var canRedo: Bool = false
+
+    // Zoom & pagination status
     var zoomPercentage: Int = 100
     var isSnappedToWidth: Bool = true
     var currentPageIndex: Int = 1
     var totalPages: Int = 1
 
-    /// Non-nil when user squeezes Apple Pencil Pro; shows Liquid Glass radial/compact palette at hover location.
-    var squeezePaletteLocation: CGPoint?
-    /// Non-nil when user taps Crop on a photo.
+    // Live reflection of Apple's real PKToolPicker active tool
+    var currentToolWidth: CGFloat = 2.4
+    var currentToolColorHex: String = "#FFFFFF"
+    var currentToolIsInking: Bool = true
+    var currentToolSupportsWidth: Bool = true
+    var currentToolLabel: String = "Bolígrafo"
+    var currentToolWidthRange: ClosedRange<CGFloat> = 0.5...30.0
+
+    // User preferences layered cleanly on top of Apple's PKToolPicker
+    var eraserAutoReturn: Bool = false
+    var drawOverPhotosMode: Bool = true {
+        didSet { activeController?.syncInteractionModes() }
+    }
+    var allowFingerDrawing: Bool = false {
+        didSet { activeController?.syncInteractionModes() }
+    }
+    var isToolPickerVisible: Bool = true {
+        didSet { activeController?.syncToolPickerVisibility() }
+    }
+
+    // Active photo crop request
     var cropRequest: CropRequest?
 
     func undo() {
@@ -33,7 +91,21 @@ final class CanvasCommandBus {
     }
 
     func snapToFitWidth() {
-        activeController?.snapToFitWidth(animated: true)
+        activeController?.snapToFitWidth(animated: true, triggerHaptic: true)
+    }
+
+    func setPreciseToolWidth(_ width: CGFloat) {
+        activeController?.applyPreciseToolWidth(width)
+    }
+
+    func stepToolWidth(by delta: CGFloat) {
+        let next = round((currentToolWidth + delta) * 10) / 10
+        let clamped = max(currentToolWidthRange.lowerBound, min(currentToolWidthRange.upperBound, next))
+        activeController?.applyPreciseToolWidth(clamped)
+    }
+
+    func setToolColor(hex: String) {
+        activeController?.applyToolColor(hex: hex)
     }
 
     func insertImage(_ image: UIImage) {
@@ -50,19 +122,27 @@ final class CanvasCommandBus {
     }
 }
 
-final class NotebookCanvasController: UIViewController, UIScrollViewDelegate, UIPencilInteractionDelegate, PageContainerViewDelegate {
+/// Manages a single notebook using Apple's native zooming PKCanvasView (razor-sharp Retina vector rendering at every zoom!)
+/// and Apple's genuine PKToolPicker (authentic bottom floating dock + Apple Pencil Pro Squeeze arc!).
+final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PKToolPickerObserver, InteractivePhotoViewDelegate {
     private(set) var notebookID: UUID
     private let store: LibraryStore
-    private let toolState: ToolState
     private let commandBus: CanvasCommandBus
 
-    private let scrollView = UIScrollView()
-    private let contentContainer = UIView()
-    private var pageViews: [PageContainerView] = []
-    private var pageNumberLabels: [UILabel] = []
-    private let addPageButton = UIButton(type: .system)
+    private let canvasView = JustACanvasView()
+    private let paperBackdropView: PaperBackdropView
+    private let photosContainerView = UIView()
+    private let toolPicker = PKToolPicker()
 
-    private weak var activePageView: PageContainerView?
+    private var photoViews: [UUID: InteractivePhotoView] = [:]
+    private var selectedPhotoID: UUID?
+
+    private var isActiveTab: Bool = false
+    private var logicalContentSize: CGSize = CGSize(width: 595, height: 842)
+    private var pageRects: [CGRect] = []
+    private var isApplyingProgrammaticDrawing = false
+    private var lastNonEraserTool: PKTool = PKInkingTool(.monoline, color: .white, width: 2.4)
+
     private let snapHaptic = UIImpactFeedbackGenerator(style: .rigid)
     private var hasFiredSnapZoneHaptic = false
     private var isCurrentlySnappedToWidth = true
@@ -70,20 +150,17 @@ final class NotebookCanvasController: UIViewController, UIScrollViewDelegate, UI
     private var lastViewportWidth: CGFloat = 0
     private var lastSyncedRevision: Int = -1
 
-    private let pageGap: CGFloat = 24
-    private let verticalMargin: CGFloat = 32
-    private let addButtonHeight: CGFloat = 48
+    // Layout constants in logical paper points
+    private let pageHorizontalPadding: CGFloat = 18
+    private let pageVerticalPadding: CGFloat = 24
+    private let pageGap: CGFloat = 28
 
-    init(
-        notebookID: UUID,
-        store: LibraryStore,
-        toolState: ToolState,
-        commandBus: CanvasCommandBus
-    ) {
+    init(notebookID: UUID, store: LibraryStore, commandBus: CanvasCommandBus) {
         self.notebookID = notebookID
         self.store = store
-        self.toolState = toolState
         self.commandBus = commandBus
+        let initialConfig = store.notebook(by: notebookID)?.paperConfig ?? PaperConfig()
+        self.paperBackdropView = PaperBackdropView(paperConfig: initialConfig)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -98,318 +175,294 @@ final class NotebookCanvasController: UIViewController, UIScrollViewDelegate, UI
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
 
-        scrollView.delegate = self
-        scrollView.showsVerticalScrollIndicator = true
-        scrollView.showsHorizontalScrollIndicator = true
-        scrollView.alwaysBounceVertical = true
-        scrollView.alwaysBounceHorizontal = false
-        scrollView.contentInsetAdjustmentBehavior = .never
-        scrollView.decelerationRate = .normal
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(scrollView)
+        // Configure native zooming PKCanvasView
+        canvasView.delegate = self
+        canvasView.isOpaque = true
+        canvasView.alwaysBounceVertical = true
+        canvasView.alwaysBounceHorizontal = false
+        canvasView.showsVerticalScrollIndicator = true
+        canvasView.showsHorizontalScrollIndicator = true
+        canvasView.contentInsetAdjustmentBehavior = .automatic
+        canvasView.drawingPolicy = commandBus.allowFingerDrawing ? .anyInput : .pencilOnly
+        canvasView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(canvasView)
 
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: view.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+            canvasView.topAnchor.constraint(equalTo: view.topAnchor),
+            canvasView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            canvasView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            canvasView.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
 
-        scrollView.addSubview(contentContainer)
+        // Paper backdrop (index 0) + Photos layer (index 1), both strictly UNDERNEATH PencilKit ink
+        photosContainerView.backgroundColor = .clear
+        photosContainerView.clipsToBounds = false
+        canvasView.paperBackdropView = paperBackdropView
+        canvasView.photosContainerView = photosContainerView
+        canvasView.insertSubview(paperBackdropView, at: 0)
+        canvasView.insertSubview(photosContainerView, aboveSubview: paperBackdropView)
 
-        setupAddPageButton()
-        setupPencilProInteraction()
+        canvasView.onTapEmptyAreaWhileEditingPhotos = { [weak self] in
+            self?.deselectAllPhotos()
+        }
 
-        // Two-finger double tap or three-finger tap? Let's keep standard UIKit gestures clean;
-        // add a double-tap-with-two-fingers to snap right back to exact fit-to-width.
+        // Two-finger double tap snaps right back to exact screen width
         let snapTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerDoubleTap))
         snapTap.numberOfTapsRequired = 2
         snapTap.numberOfTouchesRequired = 2
-        scrollView.addGestureRecognizer(snapTap)
+        canvasView.addGestureRecognizer(snapTap)
 
-        rebuildPages()
-        syncToolState()
+        // Attach Apple's REAL PKToolPicker (dock + Apple Pencil Pro Squeeze arc!)
+        toolPicker.addObserver(canvasView)
+        toolPicker.addObserver(self)
+
+        loadNotebookContent()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        commandBus.activeController = self
-        refreshCommandBusState()
+        if isActiveTab {
+            activateAsFirstResponder()
+        }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let viewportWidth = scrollView.bounds.width
-        guard viewportWidth > 10 else { return }
+        let viewportW = canvasView.bounds.width
+        guard viewportW > 20 else { return }
 
-        let viewportChanged = abs(viewportWidth - lastViewportWidth) > 1.0
+        let widthChanged = abs(viewportW - lastViewportWidth) > 1.0
         if !hasPerformedInitialFit {
-            lastViewportWidth = viewportWidth
+            lastViewportWidth = viewportW
             updateZoomBounds()
             snapToFitWidth(animated: false, triggerHaptic: false)
             hasPerformedInitialFit = true
-        } else if viewportChanged {
-            lastViewportWidth = viewportWidth
+        } else if widthChanged {
+            lastViewportWidth = viewportW
             let wasSnapped = isCurrentlySnappedToWidth
             updateZoomBounds()
             if wasSnapped {
                 snapToFitWidth(animated: false, triggerHaptic: false)
             } else {
-                centerContentIfNeeded()
+                updateScaledBackdropAndInsets()
             }
         } else {
-            centerContentIfNeeded()
+            updateScaledBackdropAndInsets()
         }
     }
 
-    // MARK: - Setup Helpers
-
-    private func setupAddPageButton() {
-        var config = UIButton.Configuration.tinted()
-        config.title = "Añadir página"
-        config.image = UIImage(systemName: "plus.circle.fill")
-        config.imagePadding = 8
-        config.cornerStyle = .capsule
-        config.baseBackgroundColor = UIColor.white.withAlphaComponent(0.12)
-        config.baseForegroundColor = UIColor.white.withAlphaComponent(0.85)
-        addPageButton.configuration = config
-        addPageButton.addTarget(self, action: #selector(onAddPageTapped), for: .touchUpInside)
-        contentContainer.addSubview(addPageButton)
-    }
-
-    private func setupPencilProInteraction() {
-        let pencilInteraction = UIPencilInteraction()
-        pencilInteraction.delegate = self
-        view.addInteraction(pencilInteraction)
-    }
-
-    // MARK: - External Sync from SwiftUI
+    // MARK: - SwiftUI Sync
 
     func syncFromSwiftUI(notebookID: UUID, revision: Int, isActive: Bool) {
+        let becameActive = isActive && !isActiveTab
+        let becameInactive = !isActive && isActiveTab
+        isActiveTab = isActive
+
         if isActive {
             commandBus.activeController = self
         }
+
         if self.notebookID != notebookID {
             self.notebookID = notebookID
             hasPerformedInitialFit = false
             lastSyncedRevision = revision
-            rebuildPages()
-            syncToolState()
-            if scrollView.bounds.width > 10 {
+            loadNotebookContent()
+            if canvasView.bounds.width > 20 {
                 updateZoomBounds()
                 snapToFitWidth(animated: false, triggerHaptic: false)
                 hasPerformedInitialFit = true
             }
-            if isActive {
-                refreshCommandBusState()
-            }
-            return
+        } else if lastSyncedRevision != revision {
+            lastSyncedRevision = revision
+            refreshLayoutAndPaperConfig()
         }
 
-        if lastSyncedRevision != revision {
-            lastSyncedRevision = revision
-            rebuildPagesPreservingScroll()
+        syncInteractionModes()
+
+        if becameActive {
+            activateAsFirstResponder()
+        } else if becameInactive {
+            toolPicker.setVisible(false, forFirstResponder: canvasView)
+            canvasView.resignFirstResponder()
         }
-        syncToolState()
+
         if isActive {
+            syncToolMetadataToBus()
             refreshCommandBusState()
         }
     }
 
-    func syncToolState() {
+    private func activateAsFirstResponder() {
+        guard isActiveTab, view.window != nil else { return }
         if let nb = notebook {
-            toolState.adaptColorIfNeeded(forBackgroundIsDark: nb.paperConfig.isDarkBackground)
+            applyInterfaceStyle(for: nb.paperConfig)
         }
-        for pv in pageViews {
-            pv.applyToolState(toolState)
+        toolPicker.setVisible(commandBus.isToolPickerVisible, forFirstResponder: canvasView)
+        if !canvasView.isFirstResponder {
+            canvasView.becomeFirstResponder()
         }
-    }
-
-    // MARK: - Page Construction & Layout
-
-    private func updateBackdropColor(for config: PaperConfig) {
-        if config.isDarkBackground {
-            // Pure OLED surround when paper is pure OLED black, subtle charcoal otherwise
-            view.backgroundColor = config.backgroundColorHex.uppercased() == "#000000"
-                ? .black
-                : UIColor(white: 0.05, alpha: 1.0)
-        } else {
-            view.backgroundColor = UIColor(white: 0.14, alpha: 1.0)
-        }
-    }
-
-    private func rebuildPagesPreservingScroll() {
-        let savedOffset = scrollView.contentOffset
-        let savedZoom = scrollView.zoomScale
-        rebuildPages()
-        updateZoomBounds()
-        let clampedZoom = max(scrollView.minimumZoomScale, min(scrollView.maximumZoomScale, savedZoom))
-        scrollView.zoomScale = clampedZoom
-        centerContentIfNeeded()
-        scrollView.contentOffset = savedOffset
-    }
-
-    private func rebuildPages() {
-        guard let nb = notebook else { return }
-        updateBackdropColor(for: nb.paperConfig)
-
-        // Reuse existing PageContainerViews where possible to keep Undo history intact
-        var existingByID: [UUID: PageContainerView] = [:]
-        for pv in pageViews {
-            existingByID[pv.pageID] = pv
-            pv.removeFromSuperview()
-        }
-        for lbl in pageNumberLabels {
-            lbl.removeFromSuperview()
-        }
-        pageViews.removeAll()
-        pageNumberLabels.removeAll()
-
-        let isPaginated = nb.paperConfig.layoutMode == .paginated
-        let paperWidth = nb.paperConfig.paperSize.pointSize.width
-        var yCursor: CGFloat = isPaginated ? verticalMargin : 0
-
-        for (index, pageMeta) in nb.pages.enumerated() {
-            let pageView: PageContainerView
-            if let reused = existingByID[pageMeta.id] {
-                reused.updatePaperConfig(nb.paperConfig)
-                reused.syncImages(pageMeta.images)
-                pageView = reused
-            } else {
-                pageView = PageContainerView(
-                    notebookID: nb.id,
-                    page: pageMeta,
-                    paperConfig: nb.paperConfig,
-                    store: store
-                )
-                pageView.delegate = self
-            }
-
-            pageView.frame = CGRect(x: 0, y: yCursor, width: paperWidth, height: pageMeta.height)
-            pageView.applyToolState(toolState)
-            contentContainer.addSubview(pageView)
-            pageViews.append(pageView)
-
-            yCursor += pageMeta.height
-
-            if isPaginated {
-                let label = UILabel()
-                label.text = "\(index + 1) / \(nb.pages.count)"
-                label.font = UIFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-                label.textColor = UIColor.white.withAlphaComponent(0.45)
-                label.textAlignment = .center
-                label.frame = CGRect(x: 0, y: yCursor + 4, width: paperWidth, height: 16)
-                contentContainer.addSubview(label)
-                pageNumberLabels.append(label)
-                yCursor += pageGap
-            }
-        }
-
-        if isPaginated {
-            addPageButton.isHidden = false
-            let btnW: CGFloat = 176
-            addPageButton.frame = CGRect(
-                x: (paperWidth - btnW) / 2,
-                y: yCursor + 8,
-                width: btnW,
-                height: addButtonHeight
-            )
-            contentContainer.bringSubviewToFront(addPageButton)
-            yCursor += addButtonHeight + verticalMargin + 40
-        } else {
-            addPageButton.isHidden = true
-            yCursor += 60
-        }
-
-        contentContainer.frame = CGRect(x: 0, y: 0, width: paperWidth, height: yCursor)
-        scrollView.contentSize = CGSize(
-            width: paperWidth * scrollView.zoomScale,
-            height: yCursor * scrollView.zoomScale
-        )
-
-        if activePageView == nil || !pageViews.contains(where: { $0 === activePageView }) {
-            activePageView = pageViews.first
-        }
+        syncToolMetadataToBus()
         refreshCommandBusState()
     }
 
-    private func layoutInfiniteExpansionIfNeeded(for pageView: PageContainerView, drawingMaxY: CGFloat) {
-        guard let nb = notebook,
-              nb.paperConfig.layoutMode == .infiniteVertical,
-              let firstPage = nb.pages.first,
-              firstPage.id == pageView.pageID
-        else { return }
+    func syncToolPickerVisibility() {
+        guard isActiveTab else { return }
+        toolPicker.setVisible(commandBus.isToolPickerVisible, forFirstResponder: canvasView)
+        if commandBus.isToolPickerVisible && !canvasView.isFirstResponder {
+            canvasView.becomeFirstResponder()
+        }
+    }
 
-        let threshold = firstPage.height - 420
-        guard drawingMaxY > threshold else { return }
+    func syncInteractionModes() {
+        canvasView.drawOverPhotosMode = commandBus.drawOverPhotosMode
+        canvasView.drawingPolicy = commandBus.allowFingerDrawing ? .anyInput : .pencilOnly
+        if commandBus.drawOverPhotosMode {
+            deselectAllPhotos()
+        }
+    }
 
-        let increment = nb.paperConfig.paperSize.pointSize.height
-        let newHeight = firstPage.height + increment
-        store.expandInfinitePageHeight(notebookID: nb.id, pageID: firstPage.id, newHeight: newHeight)
+    // MARK: - Notebook Loading & Layout
 
-        let paperWidth = nb.paperConfig.paperSize.pointSize.width
-        let savedOffset = scrollView.contentOffset
-        pageView.frame = CGRect(x: 0, y: 0, width: paperWidth, height: newHeight)
-        let totalHeight = newHeight + 60
-        contentContainer.frame = CGRect(x: 0, y: 0, width: paperWidth, height: totalHeight)
-        scrollView.contentSize = CGSize(
-            width: paperWidth * scrollView.zoomScale,
-            height: totalHeight * scrollView.zoomScale
-        )
-        scrollView.contentOffset = savedOffset
+    private func applyInterfaceStyle(for config: PaperConfig) {
+        let isDark = config.isDarkBackground
+        // Desk surround is clearly distinct from the page so edges are always immediately visible!
+        let deskColor: UIColor = isDark
+            ? UIColor(hex: "#1C1C1E")
+            : UIColor(hex: "#262629")
+        view.backgroundColor = deskColor
+        canvasView.backgroundColor = deskColor
+
+        let style: UIUserInterfaceStyle = isDark ? .dark : .light
+        canvasView.overrideUserInterfaceStyle = style
+        toolPicker.colorUserInterfaceStyle = style
+    }
+
+    private func loadNotebookContent() {
+        guard let nb = notebook else { return }
+        applyInterfaceStyle(for: nb.paperConfig)
+        computeLogicalLayout(for: nb)
+
+        isApplyingProgrammaticDrawing = true
+        if let firstPage = nb.pages.first {
+            canvasView.drawing = store.loadDrawing(notebookID: nb.id, pageID: firstPage.id)
+        } else {
+            canvasView.drawing = PKDrawing()
+        }
+        isApplyingProgrammaticDrawing = false
+
+        rebuildPhotoViews(for: nb)
+        updateZoomBounds()
+        updateScaledBackdropAndInsets()
+    }
+
+    private func refreshLayoutAndPaperConfig() {
+        guard let nb = notebook else { return }
+        let savedOffset = canvasView.contentOffset
+        let savedZoom = canvasView.zoomScale
+
+        applyInterfaceStyle(for: nb.paperConfig)
+        computeLogicalLayout(for: nb)
+        rebuildPhotoViews(for: nb)
+        updateZoomBounds()
+
+        let clampedZoom = max(canvasView.minimumZoomScale, min(canvasView.maximumZoomScale, savedZoom))
+        canvasView.zoomScale = clampedZoom
+        updateScaledBackdropAndInsets()
+        canvasView.contentOffset = savedOffset
+    }
+
+    private func computeLogicalLayout(for nb: Notebook) {
+        let paperW = nb.paperConfig.paperSize.pointSize.width
+        let isPaginated = nb.paperConfig.layoutMode == .paginated
+
+        var rects: [CGRect] = []
+        var yCursor: CGFloat = pageVerticalPadding
+
+        if isPaginated {
+            for page in nb.pages {
+                let r = CGRect(x: pageHorizontalPadding, y: yCursor, width: paperW, height: page.height)
+                rects.append(r)
+                yCursor += page.height + pageGap
+            }
+            yCursor += 90
+        } else {
+            let h = nb.pages.first?.height ?? (nb.paperConfig.paperSize.pointSize.height * 2.0)
+            rects.append(CGRect(x: pageHorizontalPadding, y: pageVerticalPadding, width: paperW, height: h))
+            yCursor = pageVerticalPadding + h + 120
+        }
+
+        pageRects = rects
+        logicalContentSize = CGSize(width: paperW + pageHorizontalPadding * 2, height: yCursor)
+
+        paperBackdropView.paperConfig = nb.paperConfig
+        paperBackdropView.pageRects = rects
+
+        // Always set PKCanvasView.contentSize at zoomScale == 1.0 so PencilKit's internal
+        // logical coordinate space stays locked 1:1 with logicalContentSize at every zoom level!
+        let savedZoom = canvasView.zoomScale
+        let savedOffset = canvasView.contentOffset
+        if abs(savedZoom - 1.0) > 0.0001 {
+            canvasView.zoomScale = 1.0
+        }
+        canvasView.contentSize = logicalContentSize
+        if abs(savedZoom - 1.0) > 0.0001 {
+            canvasView.zoomScale = savedZoom
+            canvasView.contentOffset = savedOffset
+        }
+    }
+
+    private func updateScaledBackdropAndInsets() {
+        let z = max(0.1, canvasView.zoomScale)
+        let scaledSize = CGSize(width: logicalContentSize.width * z, height: logicalContentSize.height * z)
+
+        paperBackdropView.frame = CGRect(origin: .zero, size: scaledSize)
+        paperBackdropView.currentZoomScale = z
+
+        photosContainerView.frame = CGRect(origin: .zero, size: scaledSize)
+        for pv in photoViews.values {
+            pv.currentZoomScale = z
+        }
+
+        // Center horizontally when zoomed out smaller than viewport; leave room at top for slim Chrome tabs
+        let boundsW = canvasView.bounds.width
+        let horizontalInset = max(0, (boundsW - scaledSize.width) * 0.5)
+        canvasView.contentInset = UIEdgeInsets(top: 44, left: horizontalInset, bottom: 150, right: horizontalInset)
     }
 
     // MARK: - Magnetic Fit-to-Width Zoom ("Clic")
 
     private var fitToWidthZoomScale: CGFloat {
-        guard let nb = notebook, scrollView.bounds.width > 10 else { return 1.0 }
-        let paperWidth = nb.paperConfig.paperSize.pointSize.width
-        return max(0.25, scrollView.bounds.width / paperWidth)
+        guard let nb = notebook, canvasView.bounds.width > 20 else { return 1.0 }
+        // Exact width of the page (or page + tiny edge so user sees page boundaries clearly)
+        let paperW = nb.paperConfig.paperSize.pointSize.width
+        let targetW = paperW + pageHorizontalPadding * 2
+        return max(0.25, canvasView.bounds.width / targetW)
     }
 
     private func updateZoomBounds() {
         let fit = fitToWidthZoomScale
-        scrollView.minimumZoomScale = min(0.35, fit * 0.40)
-        scrollView.maximumZoomScale = max(5.0, fit * 4.5)
+        canvasView.minimumZoomScale = min(0.35, fit * 0.40)
+        canvasView.maximumZoomScale = max(5.0, fit * 4.5)
     }
 
-    func snapToFitWidth(animated: Bool, triggerHaptic: Bool = true) {
+    func snapToFitWidth(animated: Bool, triggerHaptic: Bool) {
         let fit = fitToWidthZoomScale
         updateZoomBounds()
-        scrollView.setZoomScale(fit, animated: animated)
+        canvasView.setZoomScale(fit, animated: animated)
         isCurrentlySnappedToWidth = true
-        centerContentIfNeeded()
+        updateScaledBackdropAndInsets()
         if triggerHaptic {
             snapHaptic.impactOccurred(intensity: 0.65)
         }
         refreshCommandBusState()
     }
 
-    private func centerContentIfNeeded() {
-        let boundsSize = scrollView.bounds.size
-        let contentW = contentContainer.frame.width
-        let contentH = contentContainer.frame.height
-        let horizontalInset = max(0, (boundsSize.width - contentW) * 0.5)
-        let verticalInset = max(0, (boundsSize.height - contentH) * 0.5)
-        scrollView.contentInset = UIEdgeInsets(
-            top: verticalInset,
-            left: horizontalInset,
-            bottom: max(verticalInset, 100),
-            right: horizontalInset
-        )
-    }
-
     @objc private func handleTwoFingerDoubleTap() {
         snapToFitWidth(animated: true, triggerHaptic: true)
     }
 
-    // MARK: - UIScrollViewDelegate
-
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
-        contentContainer
-    }
+    // MARK: - UIScrollViewDelegate (Native PKCanvasView Zooming!)
 
     func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
         snapHaptic.prepare()
@@ -417,10 +470,10 @@ final class NotebookCanvasController: UIViewController, UIScrollViewDelegate, UI
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
-        centerContentIfNeeded()
+        updateScaledBackdropAndInsets()
+
         let fit = fitToWidthZoomScale
         let relativeDiff = abs(scrollView.zoomScale - fit) / max(0.001, fit)
-
         if relativeDiff < 0.03 {
             if !hasFiredSnapZoneHaptic {
                 snapHaptic.impactOccurred(intensity: 0.55)
@@ -433,36 +486,31 @@ final class NotebookCanvasController: UIViewController, UIScrollViewDelegate, UI
             }
             isCurrentlySnappedToWidth = false
         }
-
         refreshCommandBusState()
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         let fit = fitToWidthZoomScale
         let relativeDiff = abs(scale - fit) / max(0.001, fit)
-        // Magnetic detent: if within ±6.5% of exact iPad screen width, click right onto exact fit-to-width!
         if relativeDiff <= 0.065 {
             scrollView.setZoomScale(fit, animated: true)
             isCurrentlySnappedToWidth = true
             if !hasFiredSnapZoneHaptic {
-                snapHaptic.impactOccurred(intensity: 0.7)
+                snapHaptic.impactOccurred(intensity: 0.70)
             }
         } else {
             isCurrentlySnappedToWidth = false
         }
-        centerContentIfNeeded()
+        updateScaledBackdropAndInsets()
         refreshCommandBusState()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        updateCurrentVisiblePage()
-    }
-
-    private func updateCurrentVisiblePage() {
-        guard !pageViews.isEmpty else { return }
-        let visibleMidY = (scrollView.contentOffset.y + scrollView.bounds.height * 0.4) / max(0.01, scrollView.zoomScale)
-        for (idx, pv) in pageViews.enumerated() {
-            if pv.frame.minY <= visibleMidY && visibleMidY <= pv.frame.maxY + pageGap {
+        guard !pageRects.isEmpty else { return }
+        let z = max(0.1, scrollView.zoomScale)
+        let midY = (scrollView.contentOffset.y + scrollView.bounds.height * 0.4) / z
+        for (idx, rect) in pageRects.enumerated() {
+            if rect.minY - pageGap <= midY && midY <= rect.maxY + pageGap {
                 if commandBus.currentPageIndex != idx + 1 {
                     commandBus.currentPageIndex = idx + 1
                 }
@@ -471,168 +519,335 @@ final class NotebookCanvasController: UIViewController, UIScrollViewDelegate, UI
         }
     }
 
-    // MARK: - Apple Pencil Pro Interactions (Squeeze & Double Tap)
+    // MARK: - PKCanvasViewDelegate
 
-    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        switch squeeze.phase {
-        case .ended:
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            if let pose = squeeze.hoverPose {
-                commandBus.squeezePaletteLocation = pose.location
-            } else {
-                commandBus.squeezePaletteLocation = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        guard !isApplyingProgrammaticDrawing, let nb = notebook, let firstPage = nb.pages.first else { return }
+        store.saveDrawing(canvasView.drawing, notebookID: nb.id, pageID: firstPage.id)
+
+        // Infinite vertical auto-expansion when writing near the bottom of the roll
+        if nb.paperConfig.layoutMode == .infiniteVertical, !canvasView.drawing.bounds.isEmpty {
+            let maxY = canvasView.drawing.bounds.maxY
+            let currentBottom = pageVerticalPadding + firstPage.height
+            if maxY > currentBottom - 420 {
+                let newHeight = firstPage.height + nb.paperConfig.paperSize.pointSize.height
+                store.expandInfinitePageHeight(notebookID: nb.id, pageID: firstPage.id, newHeight: newHeight)
+                if let updatedNb = notebook {
+                    let savedOffset = canvasView.contentOffset
+                    computeLogicalLayout(for: updatedNb)
+                    updateScaledBackdropAndInsets()
+                    canvasView.contentOffset = savedOffset
+                }
             }
-        case .cancelled:
-            commandBus.squeezePaletteLocation = nil
-        default:
-            break
         }
-    }
 
-    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        switch UIPencilInteraction.preferredTapAction {
-        case .switchEraser:
-            toolState.toggleEraser()
-        case .switchPrevious:
-            toolState.toggleEraser()
-        case .showColorPalette:
-            if let pose = tap.hoverPose {
-                commandBus.squeezePaletteLocation = pose.location
-            } else {
-                commandBus.squeezePaletteLocation = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-            }
-        default:
-            toolState.toggleEraser()
-        }
-        syncToolState()
-    }
-
-    // MARK: - Actions (Undo, Redo, Insert Photo, Add Page, Crop)
-
-    func performUndo() {
-        guard let page = activePageView ?? pageViews.first else { return }
-        page.canvasView.undoManager?.undo()
-        store.saveDrawing(page.canvasView.drawing, notebookID: notebookID, pageID: page.pageID)
         refreshCommandBusState()
     }
 
-    func performRedo() {
-        guard let page = activePageView ?? pageViews.first else { return }
-        page.canvasView.undoManager?.redo()
-        store.saveDrawing(page.canvasView.drawing, notebookID: notebookID, pageID: page.pageID)
-        refreshCommandBusState()
-    }
-
-    func insertImageInVisibleArea(_ image: UIImage) {
-        guard let targetPage = visiblePageForInsertion() ?? pageViews.first else { return }
-        let visibleCenterInScroll = CGPoint(
-            x: scrollView.contentOffset.x + scrollView.bounds.width * 0.5,
-            y: scrollView.contentOffset.y + scrollView.bounds.height * 0.45
-        )
-        let pointInPage = scrollView.convert(visibleCenterInScroll, to: targetPage)
-        let clampedPoint = CGPoint(
-            x: max(80, min(targetPage.bounds.width - 80, pointInPage.x)),
-            y: max(80, min(targetPage.bounds.height - 80, pointInPage.y))
-        )
-        // Automatically turn off draw-over-photo lock briefly? Keep user's explicit mode,
-        // or switch to photo-manipulation mode so user can immediately position/resize their newly inserted photo!
-        toolState.drawOverPhotosMode = false
-        syncToolState()
-        targetPage.insertImage(image, centeredAt: clampedPoint)
-        layoutInfiniteExpansionIfNeeded(for: targetPage, drawingMaxY: clampedPoint.y + 220)
-    }
-
-    private func visiblePageForInsertion() -> PageContainerView? {
-        let visibleMidY = (scrollView.contentOffset.y + scrollView.bounds.height * 0.45) / max(0.01, scrollView.zoomScale)
-        if let hit = pageViews.first(where: { $0.frame.minY <= visibleMidY && visibleMidY <= $0.frame.maxY + pageGap }) {
-            return hit
-        }
-        return activePageView ?? pageViews.first
-    }
-
-    @objc private func onAddPageTapped() {
-        addPage()
-    }
-
-    func addPage() {
-        guard let nb = notebook, nb.paperConfig.layoutMode == .paginated else { return }
-        store.appendPage(to: nb.id)
-        rebuildPagesPreservingScroll()
-        if let lastPage = pageViews.last {
-            activePageView = lastPage
-            let targetY = max(0, lastPage.frame.minY * scrollView.zoomScale - 24)
-            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: true)
-        }
-    }
-
-    func applyCrop(_ normalizedRect: CGRect, for request: CropRequest) {
-        guard request.notebookID == notebookID,
-              let pv = pageViews.first(where: { $0.pageID == request.pageID })
-        else { return }
-        var updated = pv.images
-        if let idx = updated.firstIndex(where: { $0.id == request.item.id }) {
-            let oldCrop = updated[idx].normalizedCropRect
-            let oldFrame = updated[idx].frame
-            // Adjust displayed aspect ratio smoothly to match the newly cropped area
-            let widthRatio = normalizedRect.width / max(0.01, oldCrop.width)
-            let heightRatio = normalizedRect.height / max(0.01, oldCrop.height)
-            updated[idx].normalizedCropRect = normalizedRect
-            updated[idx].width = max(48, oldFrame.width * widthRatio)
-            updated[idx].height = max(48, oldFrame.height * heightRatio)
-            pv.syncImages(updated)
-            store.updatePageImages(updated, notebookID: notebookID, pageID: request.pageID)
-        }
-    }
-
-    private func refreshCommandBusState() {
-        let target = activePageView ?? pageViews.first
-        commandBus.canUndo = target?.canvasView.undoManager?.canUndo ?? false
-        commandBus.canRedo = target?.canvasView.undoManager?.canRedo ?? false
-
-        let fit = fitToWidthZoomScale
-        let pct = Int(round((scrollView.zoomScale / max(0.001, fit)) * 100))
-        commandBus.zoomPercentage = max(10, pct)
-        commandBus.isSnappedToWidth = isCurrentlySnappedToWidth
-        commandBus.totalPages = pageViews.count
-    }
-
-    // MARK: - PageContainerViewDelegate
-
-    func pageContainerDidBecomeActive(_ pageView: PageContainerView) {
-        activePageView = pageView
-        refreshCommandBusState()
-    }
-
-    func pageContainerDidChangeDrawing(_ pageView: PageContainerView, drawing: PKDrawing) {
-        store.saveDrawing(drawing, notebookID: notebookID, pageID: pageView.pageID)
-        if !drawing.bounds.isEmpty {
-            layoutInfiniteExpansionIfNeeded(for: pageView, drawingMaxY: drawing.bounds.maxY)
-        }
-        refreshCommandBusState()
-    }
-
-    func pageContainerDidEndUsingTool(_ pageView: PageContainerView) {
-        // Auto-return eraser: as soon as user lifts Apple Pencil, restore previous writing tool!
-        if toolState.activeTool == .eraser && toolState.eraserAutoReturn {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+    func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        if commandBus.eraserAutoReturn && (toolPicker.selectedTool is PKEraserTool) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
                 guard let self else { return }
-                self.toolState.handleEraserStrokeFinished()
-                self.syncToolState()
+                self.toolPicker.selectedTool = self.lastNonEraserTool
+                self.canvasView.tool = self.lastNonEraserTool
+                self.syncToolMetadataToBus()
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.5)
             }
         }
         refreshCommandBusState()
     }
 
-    func pageContainerDidUpdateImages(_ pageView: PageContainerView, images: [CanvasImageItem]) {
-        store.updatePageImages(images, notebookID: notebookID, pageID: pageView.pageID)
-        if let maxY = images.map({ $0.frame.maxY }).max() {
-            layoutInfiniteExpansionIfNeeded(for: pageView, drawingMaxY: maxY)
+    // MARK: - PKToolPickerObserver & Precise Width / Color Control
+
+    func toolPickerSelectedToolDidChange(_ toolPicker: PKToolPicker) {
+        let selected = toolPicker.selectedTool
+        if !(selected is PKEraserTool) {
+            lastNonEraserTool = selected
+        }
+        if isActiveTab {
+            syncToolMetadataToBus()
         }
     }
 
-    func pageContainerDidRequestCrop(_ pageView: PageContainerView, item: CanvasImageItem) {
-        commandBus.cropRequest = CropRequest(notebookID: notebookID, pageID: pageView.pageID, item: item)
+    func toolPickerVisibilityDidChange(_ toolPicker: PKToolPicker) {
+        if isActiveTab {
+            let visible = toolPicker.isVisible
+            if commandBus.isToolPickerVisible != visible {
+                commandBus.isToolPickerVisible = visible
+            }
+        }
+    }
+
+    private func syncToolMetadataToBus() {
+        let tool = toolPicker.selectedTool
+        if let ink = tool as? PKInkingTool {
+            commandBus.currentToolIsInking = true
+            commandBus.currentToolSupportsWidth = true
+            commandBus.currentToolWidth = round(ink.width * 10) / 10
+            commandBus.currentToolColorHex = ink.color.hexString
+            switch ink.inkType {
+            case .monoline:
+                commandBus.currentToolLabel = "Monolínea"
+                commandBus.currentToolWidthRange = 0.5...24.0
+            case .fountainPen:
+                commandBus.currentToolLabel = "Caligrafía"
+                commandBus.currentToolWidthRange = 0.5...30.0
+            case .marker:
+                commandBus.currentToolLabel = "Subrayador"
+                commandBus.currentToolWidthRange = 4.0...50.0
+            case .pen:
+                commandBus.currentToolLabel = "Bolígrafo"
+                commandBus.currentToolWidthRange = 0.5...24.0
+            case .pencil:
+                commandBus.currentToolLabel = "Lápiz"
+                commandBus.currentToolWidthRange = 0.5...24.0
+            case .watercolor:
+                commandBus.currentToolLabel = "Acuarela"
+                commandBus.currentToolWidthRange = 4.0...60.0
+            case .crayon:
+                commandBus.currentToolLabel = "Cera"
+                commandBus.currentToolWidthRange = 2.0...40.0
+            @unknown default:
+                commandBus.currentToolLabel = "Trazo"
+                commandBus.currentToolWidthRange = 0.5...40.0
+            }
+        } else if let eraser = tool as? PKEraserTool {
+            commandBus.currentToolIsInking = false
+            commandBus.currentToolLabel = eraser.eraserType == .bitmap ? "Goma píxel" : "Goma trazo"
+            commandBus.currentToolSupportsWidth = (eraser.eraserType == .bitmap)
+            commandBus.currentToolWidth = round(eraser.width * 10) / 10
+            commandBus.currentToolWidthRange = 2.0...80.0
+        } else {
+            commandBus.currentToolIsInking = false
+            commandBus.currentToolSupportsWidth = false
+            commandBus.currentToolLabel = "Lazo"
+        }
+    }
+
+    func applyPreciseToolWidth(_ width: CGFloat) {
+        let rounded = max(0.5, round(width * 10) / 10)
+        if let ink = toolPicker.selectedTool as? PKInkingTool {
+            let updated = PKInkingTool(ink.inkType, color: ink.color, width: rounded)
+            toolPicker.selectedTool = updated
+            canvasView.tool = updated
+            lastNonEraserTool = updated
+        } else if let eraser = toolPicker.selectedTool as? PKEraserTool, eraser.eraserType == .bitmap {
+            let updated = PKEraserTool(.bitmap, width: rounded)
+            toolPicker.selectedTool = updated
+            canvasView.tool = updated
+        }
+        syncToolMetadataToBus()
+    }
+
+    func applyToolColor(hex: String) {
+        let baseColor = UIColor(hex: hex)
+        if let ink = toolPicker.selectedTool as? PKInkingTool {
+            let color = ink.inkType == .marker ? baseColor.withAlphaComponent(0.45) : baseColor
+            let updated = PKInkingTool(ink.inkType, color: color, width: ink.width)
+            toolPicker.selectedTool = updated
+            canvasView.tool = updated
+            lastNonEraserTool = updated
+        } else if let lastInk = lastNonEraserTool as? PKInkingTool {
+            let color = lastInk.inkType == .marker ? baseColor.withAlphaComponent(0.45) : baseColor
+            let updated = PKInkingTool(lastInk.inkType, color: color, width: lastInk.width)
+            toolPicker.selectedTool = updated
+            canvasView.tool = updated
+            lastNonEraserTool = updated
+        }
+        syncToolMetadataToBus()
+    }
+
+    // MARK: - Actions (Undo, Redo, Pages, Photos, Crop)
+
+    func performUndo() {
+        canvasView.undoManager?.undo()
+        if let nb = notebook, let firstPage = nb.pages.first {
+            store.saveDrawing(canvasView.drawing, notebookID: nb.id, pageID: firstPage.id)
+        }
+        refreshCommandBusState()
+    }
+
+    func performRedo() {
+        canvasView.undoManager?.redo()
+        if let nb = notebook, let firstPage = nb.pages.first {
+            store.saveDrawing(canvasView.drawing, notebookID: nb.id, pageID: firstPage.id)
+        }
+        refreshCommandBusState()
+    }
+
+    func addPage() {
+        guard let nb = notebook, nb.paperConfig.layoutMode == .paginated else { return }
+        store.appendPage(to: nb.id)
+        refreshLayoutAndPaperConfig()
+        if let lastRect = pageRects.last {
+            let targetY = max(0, lastRect.minY * canvasView.zoomScale - 20)
+            canvasView.setContentOffset(CGPoint(x: canvasView.contentOffset.x, y: targetY), animated: true)
+        }
+        refreshCommandBusState()
+    }
+
+    // MARK: - Photos Management
+
+    private func allImages(in nb: Notebook) -> [CanvasImageItem] {
+        nb.pages.first?.images ?? []
+    }
+
+    private func rebuildPhotoViews(for nb: Notebook) {
+        let items = allImages(in: nb)
+        let incomingIDs = Set(items.map(\.id))
+        for removedID in Set(photoViews.keys).subtracting(incomingIDs) {
+            photoViews[removedID]?.removeFromSuperview()
+            photoViews.removeValue(forKey: removedID)
+        }
+        let z = max(0.1, canvasView.zoomScale)
+        for item in items.sorted(by: { $0.zIndex < $1.zIndex }) {
+            let src = store.loadImageAsset(filename: item.filename, notebookID: nb.id)
+            if let existing = photoViews[item.id] {
+                existing.update(item: item, sourceImage: src, zoomScale: z)
+                photosContainerView.bringSubviewToFront(existing)
+            } else {
+                let pv = InteractivePhotoView(item: item, sourceImage: src, zoomScale: z)
+                pv.delegate = self
+                photosContainerView.addSubview(pv)
+                photoViews[item.id] = pv
+            }
+        }
+    }
+
+    func insertImageInVisibleArea(_ image: UIImage) {
+        guard let nb = notebook, let firstPage = nb.pages.first,
+              let filename = store.saveImageAsset(image, for: nb.id)
+        else { return }
+
+        let z = max(0.1, canvasView.zoomScale)
+        let visibleCenterLogical = CGPoint(
+            x: (canvasView.contentOffset.x + canvasView.bounds.width * 0.5) / z,
+            y: (canvasView.contentOffset.y + canvasView.bounds.height * 0.42) / z
+        )
+
+        let paperW = nb.paperConfig.paperSize.pointSize.width
+        let targetW = min(paperW * 0.55, 320)
+        let aspect = max(0.2, image.size.width / max(1, image.size.height))
+        let targetH = targetW / aspect
+
+        let clampedX = max(pageHorizontalPadding + 16, min(pageHorizontalPadding + paperW - targetW - 16, visibleCenterLogical.x - targetW / 2))
+        let clampedY = max(pageVerticalPadding + 16, visibleCenterLogical.y - targetH / 2)
+
+        var updated = firstPage.images
+        let nextZ = (updated.map(\.zIndex).max() ?? 0) + 1
+        let item = CanvasImageItem(
+            filename: filename,
+            x: clampedX,
+            y: clampedY,
+            width: targetW,
+            height: targetH,
+            zIndex: nextZ
+        )
+        updated.append(item)
+        store.updatePageImages(updated, notebookID: nb.id, pageID: firstPage.id)
+
+        // Switch briefly to photo-edit mode so user can immediately position/resize their newly placed photo
+        commandBus.drawOverPhotosMode = false
+        if let updatedNb = notebook {
+            rebuildPhotoViews(for: updatedNb)
+            if let pv = photoViews[item.id] {
+                photoViewDidSelect(pv)
+            }
+        }
+    }
+
+    func applyCrop(_ normalizedRect: CGRect, for request: CropRequest) {
+        guard request.notebookID == notebookID,
+              let nb = notebook,
+              let firstPage = nb.pages.first
+        else { return }
+        var updated = firstPage.images
+        if let idx = updated.firstIndex(where: { $0.id == request.item.id }) {
+            let oldCrop = updated[idx].normalizedCropRect
+            let oldFrame = updated[idx].frame
+            let wRatio = normalizedRect.width / max(0.01, oldCrop.width)
+            let hRatio = normalizedRect.height / max(0.01, oldCrop.height)
+            updated[idx].normalizedCropRect = normalizedRect
+            updated[idx].width = max(48, oldFrame.width * wRatio)
+            updated[idx].height = max(48, oldFrame.height * hRatio)
+            store.updatePageImages(updated, notebookID: nb.id, pageID: firstPage.id)
+            if let refreshedNb = notebook {
+                rebuildPhotoViews(for: refreshedNb)
+            }
+        }
+    }
+
+    private func deselectAllPhotos() {
+        selectedPhotoID = nil
+        for pv in photoViews.values {
+            pv.isSelected = false
+        }
+    }
+
+    // MARK: - InteractivePhotoViewDelegate
+
+    func photoViewDidSelect(_ view: InteractivePhotoView) {
+        selectedPhotoID = view.itemID
+        for (id, pv) in photoViews {
+            pv.isSelected = (id == view.itemID)
+        }
+        photosContainerView.bringSubviewToFront(view)
+    }
+
+    func photoViewDidBeginInteractiveGesture(_ view: InteractivePhotoView) {
+        canvasView.panGestureRecognizer.isEnabled = false
+    }
+
+    func photoViewDidEndInteractiveGesture(_ view: InteractivePhotoView) {
+        canvasView.panGestureRecognizer.isEnabled = true
+    }
+
+    func photoViewDidChangeLogicalFrame(_ view: InteractivePhotoView, newLogicalFrame: CGRect, committed: Bool) {
+        guard committed, let nb = notebook, let firstPage = nb.pages.first else { return }
+        var updated = firstPage.images
+        if let idx = updated.firstIndex(where: { $0.id == view.itemID }) {
+            updated[idx].frame = newLogicalFrame
+            store.updatePageImages(updated, notebookID: nb.id, pageID: firstPage.id)
+        }
+    }
+
+    func photoViewDidRequestCrop(_ view: InteractivePhotoView) {
+        guard let nb = notebook, let firstPage = nb.pages.first,
+              let item = firstPage.images.first(where: { $0.id == view.itemID })
+        else { return }
+        commandBus.cropRequest = CropRequest(notebookID: nb.id, pageID: firstPage.id, item: item)
+    }
+
+    func photoViewDidRequestDelete(_ view: InteractivePhotoView) {
+        guard let nb = notebook, let firstPage = nb.pages.first else { return }
+        var updated = firstPage.images
+        updated.removeAll { $0.id == view.itemID }
+        if selectedPhotoID == view.itemID { selectedPhotoID = nil }
+        store.updatePageImages(updated, notebookID: nb.id, pageID: firstPage.id)
+        if let refreshedNb = notebook {
+            rebuildPhotoViews(for: refreshedNb)
+        }
+    }
+
+    func photoViewDidRequestBringToFront(_ view: InteractivePhotoView) {
+        guard let nb = notebook, let firstPage = nb.pages.first else { return }
+        var updated = firstPage.images
+        if let idx = updated.firstIndex(where: { $0.id == view.itemID }) {
+            updated[idx].zIndex = (updated.map(\.zIndex).max() ?? 0) + 1
+            store.updatePageImages(updated, notebookID: nb.id, pageID: firstPage.id)
+            photosContainerView.bringSubviewToFront(view)
+        }
+    }
+
+    // MARK: - Status Bus
+
+    private func refreshCommandBusState() {
+        guard isActiveTab else { return }
+        commandBus.canUndo = canvasView.undoManager?.canUndo ?? false
+        commandBus.canRedo = canvasView.undoManager?.canRedo ?? false
+        let fit = fitToWidthZoomScale
+        commandBus.zoomPercentage = max(10, Int(round((canvasView.zoomScale / max(0.001, fit)) * 100)))
+        commandBus.isSnappedToWidth = isCurrentlySnappedToWidth
+        commandBus.totalPages = max(1, pageRects.count)
     }
 }

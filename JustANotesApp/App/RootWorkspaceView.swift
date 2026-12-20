@@ -1,4 +1,6 @@
+import PhotosUI
 import SwiftUI
+import UIKit
 
 private struct ExportedPDFItem: Identifiable {
     let id = UUID()
@@ -7,13 +9,16 @@ private struct ExportedPDFItem: Identifiable {
 
 struct RootWorkspaceView: View {
     @State private var store = LibraryStore()
-    @State private var toolState = ToolState()
     @State private var commandBus = CanvasCommandBus()
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var showingNewNotebookSheet = false
     @State private var newNotebookInitialFolderID: UUID?
     @State private var showingCamera = false
+    @State private var showingPhotoPicker = false
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    @State private var showingPrecisePenPopover = false
+    @State private var showingPaperSettings = false
     @State private var exportedPDF: ExportedPDFItem?
 
     var body: some View {
@@ -28,10 +33,134 @@ struct RootWorkspaceView: View {
                     exportPDF(for: notebook)
                 }
             )
-            .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
+            .navigationSplitViewColumnWidth(min: 250, ideal: 290, max: 360)
         } detail: {
-            detailWorkspace
-                .toolbar(.hidden, for: .navigationBar)
+            NavigationStack {
+                detailWorkspace
+                    .navigationTitle(store.activeNotebook?.title ?? "JustANotesApp")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        if let activeNotebook = store.activeNotebook {
+                            // Native iPadOS 26 Liquid Glass Undo / Redo pill (just like Apple Notes)
+                            ToolbarItemGroup(placement: .topBarLeading) {
+                                Button {
+                                    commandBus.undo()
+                                } label: {
+                                    Image(systemName: "arrow.uturn.backward")
+                                }
+                                .disabled(!commandBus.canUndo)
+
+                                Button {
+                                    commandBus.redo()
+                                } label: {
+                                    Image(systemName: "arrow.uturn.forward")
+                                }
+                                .disabled(!commandBus.canRedo)
+                            }
+
+                            // Center native Liquid Glass tools cluster
+                            ToolbarItemGroup(placement: .principal) {
+                                // Precise ±0.1 width & adaptive OLED/Light presets popover
+                                Button {
+                                    showingPrecisePenPopover.toggle()
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        if commandBus.currentToolIsInking {
+                                            Circle()
+                                                .fill(Color(hex: commandBus.currentToolColorHex))
+                                                .frame(width: 11, height: 11)
+                                                .overlay(Circle().strokeBorder(Color.primary.opacity(0.35), lineWidth: 0.8))
+                                        } else {
+                                            Image(systemName: "slider.horizontal.3")
+                                                .font(.caption)
+                                        }
+                                        Text(commandBus.currentToolSupportsWidth
+                                             ? String(format: "%.1f", commandBus.currentToolWidth)
+                                             : commandBus.currentToolLabel)
+                                            .font(.subheadline.monospacedDigit().weight(.semibold))
+                                    }
+                                }
+                                .popover(isPresented: $showingPrecisePenPopover) {
+                                    PrecisePenPopover(
+                                        commandBus: commandBus,
+                                        isDarkPaper: activeNotebook.paperConfig.isDarkBackground
+                                    )
+                                }
+
+                                // Insert Photos (Camera / Gallery / Clipboard Paste)
+                                Menu {
+                                    Button {
+                                        showingCamera = true
+                                    } label: {
+                                        Label("Tomar foto", systemImage: "camera")
+                                    }
+                                    Button {
+                                        showingPhotoPicker = true
+                                    } label: {
+                                        Label("Elegir de Fotos", systemImage: "photo.on.rectangle")
+                                    }
+                                    Button {
+                                        if let pasted = UIPasteboard.general.image {
+                                            commandBus.insertImage(pasted)
+                                        }
+                                    } label: {
+                                        Label("Pegar del portapapeles", systemImage: "doc.on.clipboard")
+                                    }
+                                } label: {
+                                    Label("Insertar foto", systemImage: "photo.badge.plus")
+                                }
+
+                                // Pencil mode: Draw over photos vs Select/Edit photos
+                                Button {
+                                    commandBus.drawOverPhotosMode.toggle()
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                } label: {
+                                    Image(systemName: commandBus.drawOverPhotosMode ? "pencil.and.outline" : "hand.point.up.left.fill")
+                                        .foregroundStyle(commandBus.drawOverPhotosMode ? Color.primary : Color.orange)
+                                }
+                                .help(commandBus.drawOverPhotosMode
+                                      ? "Modo lápiz: dibuja encima de fotos sin seleccionarlas"
+                                      : "Modo editar fotos: toca una foto para moverla, escalarla o recortarla")
+
+                                // Paper settings (background OLED/RGB, ruled lines, opacity, A2-A5, paginated/infinite)
+                                Button {
+                                    showingPaperSettings.toggle()
+                                } label: {
+                                    Image(systemName: "doc.plaintext")
+                                }
+                                .popover(isPresented: $showingPaperSettings) {
+                                    PaperSettingsPopover(notebook: activeNotebook, store: store)
+                                }
+                            }
+
+                            // Trailing native Liquid Glass actions cluster
+                            ToolbarItemGroup(placement: .topBarTrailing) {
+                                if activeNotebook.paperConfig.layoutMode == .paginated {
+                                    Button {
+                                        commandBus.addPage()
+                                    } label: {
+                                        Label("Añadir página", systemImage: "doc.badge.plus")
+                                    }
+                                }
+
+                                Button {
+                                    commandBus.isToolPickerVisible.toggle()
+                                } label: {
+                                    Image(systemName: commandBus.isToolPickerVisible
+                                          ? "pencil.tip.crop.circle.fill"
+                                          : "pencil.tip.crop.circle")
+                                }
+                                .help("Mostrar u ocultar la paleta de Apple Pencil")
+
+                                Button {
+                                    exportPDF(for: activeNotebook)
+                                } label: {
+                                    Label("Exportar PDF", systemImage: "square.and.arrow.up")
+                                }
+                            }
+                        }
+                    }
+            }
         }
         .navigationSplitViewStyle(.balanced)
         .sheet(isPresented: $showingNewNotebookSheet) {
@@ -40,6 +169,19 @@ struct RootWorkspaceView: View {
         .sheet(isPresented: $showingCamera) {
             CameraPickerView { image in
                 commandBus.insertImage(image)
+            }
+        }
+        .photosPicker(isPresented: $showingPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self),
+                   let uiImage = UIImage(data: data) {
+                    await MainActor.run {
+                        commandBus.insertImage(uiImage)
+                        selectedPhotoItem = nil
+                    }
+                }
             }
         }
         .sheet(item: $exportedPDF) { item in
@@ -60,120 +202,68 @@ struct RootWorkspaceView: View {
         }
     }
 
-    // MARK: - Detail Workspace (Chrome Tab Bar + Persistent Per-Tab Canvases + Liquid Glass Floating Controls)
+    // MARK: - Detail Workspace
 
     private var detailWorkspace: some View {
         ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
+            // Distinct desk backdrop so sidebar Liquid Glass refracts nicely and page edges stand out clearly
+            Color(hex: "#1C1C1E").ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                // Slim Chrome-style top tab bar
+            if store.openTabIDs.isEmpty || store.activeNotebook == nil {
+                emptyWorkspaceView
+            } else {
+                // Keep all open Chrome-style tabs mounted for instant switching & preserved scroll/zoom/undo
+                ForEach(store.openTabIDs, id: \.self) { tabID in
+                    let isActive = (store.activeTabID == tabID)
+                    NotebookCanvasRepresentable(
+                        notebookID: tabID,
+                        isActive: isActive,
+                        store: store,
+                        commandBus: commandBus,
+                        revision: store.canvasRevision
+                    )
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .opacity(isActive ? 1 : 0)
+                    .allowsHitTesting(isActive)
+                    .zIndex(isActive ? 1 : 0)
+                }
+
+                // Slim floating Liquid Glass Chrome-style tab strip right under the native navigation bar
                 TabBarView(
                     store: store,
                     onNewNotebook: {
                         newNotebookInitialFolderID = store.activeNotebook?.folderID
                         showingNewNotebookSheet = true
-                    },
-                    onToggleSidebar: {
-                        withAnimation(.snappy) {
-                            columnVisibility = (columnVisibility == .detailOnly) ? .all : .detailOnly
-                        }
                     }
                 )
-                .background(Color.black.opacity(0.75))
+                .padding(.top, 2)
+                .zIndex(10)
 
-                // Main canvas area
-                GeometryReader { geo in
-                    ZStack(alignment: .top) {
-                        if store.openTabIDs.isEmpty || store.activeNotebook == nil {
-                            emptyWorkspaceView
-                        } else {
-                            // Keep open tabs mounted so switching Chrome tabs is instant and preserves scroll/zoom/undo!
-                            ForEach(store.openTabIDs, id: \.self) { tabID in
-                                let isActive = (store.activeTabID == tabID)
-                                NotebookCanvasRepresentable(
-                                    notebookID: tabID,
-                                    isActive: isActive,
-                                    store: store,
-                                    toolState: toolState,
-                                    commandBus: commandBus,
-                                    revision: store.canvasRevision,
-                                    activeTool: toolState.activeTool,
-                                    penColorHex: toolState.penColorHex,
-                                    highlighterColorHex: toolState.highlighterColorHex,
-                                    currentWidth: toolState.currentWidth,
-                                    eraserKind: toolState.eraserKind,
-                                    eraserAutoReturn: toolState.eraserAutoReturn,
-                                    drawOverPhotosMode: toolState.drawOverPhotosMode,
-                                    allowFingerDrawing: toolState.allowFingerDrawing
-                                )
-                                .opacity(isActive ? 1 : 0)
-                                .allowsHitTesting(isActive)
-                                .zIndex(isActive ? 1 : 0)
-                            }
-
-                            if let activeNotebook = store.activeNotebook {
-                                // Collapsible Liquid Glass floating toolbar
-                                HStack {
-                                    if toolState.isToolbarCollapsed {
-                                        Spacer()
-                                    }
-                                    FloatingToolbarView(
-                                        toolState: toolState,
-                                        commandBus: commandBus,
-                                        notebook: activeNotebook,
-                                        store: store,
-                                        onRequestCamera: { showingCamera = true },
-                                        onRequestExportPDF: { exportPDF(for: activeNotebook) }
-                                    )
-                                }
-                                .padding(.top, 10)
-                                .padding(.horizontal, 14)
-                                .zIndex(10)
-
-                                // Bottom-right subtle zoom snap indicator & page counter
-                                VStack {
-                                    Spacer()
-                                    HStack {
-                                        Spacer()
-                                        bottomStatusPills(for: activeNotebook)
-                                    }
-                                    .padding(.horizontal, 16)
-                                    .padding(.bottom, 14)
-                                }
-                                .zIndex(10)
-
-                                // Apple Pencil Pro Squeeze floating Liquid Glass palette
-                                if let anchor = commandBus.squeezePaletteLocation {
-                                    SqueezePaletteOverlay(
-                                        toolState: toolState,
-                                        commandBus: commandBus,
-                                        isDarkPaper: activeNotebook.paperConfig.isDarkBackground,
-                                        anchor: anchor,
-                                        containerSize: geo.size
-                                    ) {
-                                        withAnimation(.easeOut(duration: 0.16)) {
-                                            commandBus.squeezePaletteLocation = nil
-                                        }
-                                    }
-                                    .zIndex(20)
-                                }
-                            }
+                // Top-right subtle status pills (photo edit banner, page counter, fit-to-width zoom snap)
+                if let activeNotebook = store.activeNotebook {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            floatingStatusPills(for: activeNotebook)
                         }
+                        .padding(.top, 44)
+                        .padding(.horizontal, 14)
+                        Spacer()
                     }
+                    .zIndex(10)
                 }
             }
         }
     }
 
-    private func bottomStatusPills(for notebook: Notebook) -> some View {
+    private func floatingStatusPills(for notebook: Notebook) -> some View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
-                if !toolState.drawOverPhotosMode {
+                if !commandBus.drawOverPhotosMode {
                     Button {
-                        toolState.drawOverPhotosMode = true
+                        commandBus.drawOverPhotosMode = true
                     } label: {
-                        Label("Editando fotos", systemImage: "hand.point.up.left.fill")
+                        Label("Editando fotos (toca para volver al lápiz)", systemImage: "hand.point.up.left.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.orange)
                             .padding(.horizontal, 10)
@@ -207,7 +297,7 @@ struct RootWorkspaceView: View {
                     }
                     .buttonStyle(.plain)
                     .liquidGlassCapsule(interactive: true)
-                    .help("Ajustar al ancho de la pantalla")
+                    .help("Encajar exactamente al ancho de pantalla")
                 }
             }
         }

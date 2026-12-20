@@ -4,6 +4,10 @@ import PencilKit
 import UIKit
 
 enum PDFExporter {
+    private static let pageHorizontalPadding: CGFloat = 18
+    private static let pageVerticalPadding: CGFloat = 24
+    private static let pageGap: CGFloat = 28
+
     static func export(notebook: Notebook, store: LibraryStore) -> URL? {
         let paperWidth = notebook.paperConfig.paperSize.pointSize.width
         let safeTitle = notebook.title
@@ -27,53 +31,72 @@ enum PDFExporter {
         let defaultPageRect = CGRect(origin: .zero, size: notebook.paperConfig.paperSize.pointSize)
         let renderer = UIGraphicsPDFRenderer(bounds: defaultPageRect, format: format)
 
+        let fullDrawing: PKDrawing = {
+            if let firstPage = notebook.pages.first {
+                return store.loadDrawing(notebookID: notebook.id, pageID: firstPage.id)
+            }
+            return PKDrawing()
+        }()
+        let allImages = notebook.pages.first?.images ?? []
+        let inkTraits = UITraitCollection(
+            userInterfaceStyle: notebook.paperConfig.isDarkBackground ? .dark : .light
+        )
+
         do {
             try renderer.writePDF(to: destination) { ctx in
-                for page in notebook.pages {
-                    let drawing = store.loadDrawing(notebookID: notebook.id, pageID: page.id)
+                var yCursor = pageVerticalPadding
 
+                for page in notebook.pages {
                     let pageHeight: CGFloat
                     if notebook.paperConfig.layoutMode == .infiniteVertical {
-                        let drawingMaxY = drawing.bounds.isEmpty ? 0 : drawing.bounds.maxY
-                        let imagesMaxY = page.images.map { $0.frame.maxY }.max() ?? 0
+                        let drawingMaxY = fullDrawing.bounds.isEmpty ? 0 : (fullDrawing.bounds.maxY - pageVerticalPadding)
+                        let imagesMaxY = allImages.map { $0.frame.maxY - pageVerticalPadding }.max() ?? 0
                         let contentBottom = max(drawingMaxY, imagesMaxY) + 80
                         pageHeight = max(notebook.paperConfig.paperSize.pointSize.height, contentBottom)
                     } else {
-                        pageHeight = notebook.paperConfig.paperSize.pointSize.height
+                        pageHeight = page.height
                     }
 
-                    let pageRect = CGRect(x: 0, y: 0, width: paperWidth, height: pageHeight)
-                    ctx.beginPage(withBounds: pageRect, pageInfo: [:])
+                    let canvasSliceRect = CGRect(
+                        x: pageHorizontalPadding,
+                        y: yCursor,
+                        width: paperWidth,
+                        height: pageHeight
+                    )
+                    let pdfPageRect = CGRect(x: 0, y: 0, width: paperWidth, height: pageHeight)
+                    ctx.beginPage(withBounds: pdfPageRect, pageInfo: [:])
 
                     let cg = ctx.cgContext
 
                     // 1. Background
                     cg.setFillColor(notebook.paperConfig.backgroundUIColor.cgColor)
-                    cg.fill(pageRect)
+                    cg.fill(pdfPageRect)
 
                     // 2. Ruled lines
                     if notebook.paperConfig.ruledLines.enabled {
-                        drawRuledLines(in: cg, rect: pageRect, config: notebook.paperConfig.ruledLines)
+                        drawRuledLines(in: cg, rect: pdfPageRect, config: notebook.paperConfig.ruledLines)
                     }
 
-                    // 3. Images (sorted by zIndex)
-                    for item in page.images.sorted(by: { $0.zIndex < $1.zIndex }) {
-                        guard let sourceImage = store.loadImageAsset(filename: item.filename, notebookID: notebook.id) else {
-                            continue
-                        }
+                    // 3. Images overlapping this page slice
+                    for item in allImages.sorted(by: { $0.zIndex < $1.zIndex }) {
+                        guard item.frame.intersects(canvasSliceRect),
+                              let sourceImage = store.loadImageAsset(filename: item.filename, notebookID: notebook.id)
+                        else { continue }
                         let cropped = croppedImage(sourceImage, normalizedRect: item.normalizedCropRect)
-                        cropped.draw(in: item.frame)
+                        let translatedFrame = item.frame.offsetBy(dx: -canvasSliceRect.origin.x, dy: -canvasSliceRect.origin.y)
+                        cropped.draw(in: translatedFrame)
                     }
 
-                    // 4. PencilKit Ink (rendered in .light trait collection so OLED white/neon colors never invert)
-                    if !drawing.strokes.isEmpty {
-                        let lightTraits = UITraitCollection(userInterfaceStyle: .light)
+                    // 4. PencilKit Ink matching screen appearance (.dark on OLED, .light on white paper)
+                    if !fullDrawing.strokes.isEmpty {
                         var renderedInk: UIImage?
-                        lightTraits.performAsCurrent {
-                            renderedInk = drawing.image(from: pageRect, scale: 2.0)
+                        inkTraits.performAsCurrent {
+                            renderedInk = fullDrawing.image(from: canvasSliceRect, scale: 2.0)
                         }
-                        renderedInk?.draw(in: pageRect)
+                        renderedInk?.draw(in: pdfPageRect)
                     }
+
+                    yCursor += pageHeight + pageGap
                 }
             }
             return destination
@@ -106,7 +129,6 @@ enum PDFExporter {
             normalized.width >= 0.999 && normalized.height >= 0.999 {
             return image
         }
-        // Normalize orientation first so cgImage coordinates match UIImage display coordinates
         let format = UIGraphicsImageRendererFormat()
         format.scale = image.scale
         let rendered = UIGraphicsImageRenderer(size: image.size, format: format).image { _ in

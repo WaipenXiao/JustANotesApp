@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private enum SidebarNodeKind {
     case folder(FolderItem, childCount: Int)
@@ -62,68 +63,113 @@ struct SidebarView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                ForEach(visibleRows) { row in
-                    switch row.kind {
-                    case .folder(let folder, let childCount):
-                        FolderSidebarRow(
-                            folder: folder,
-                            depth: row.depth,
-                            childCount: childCount,
-                            isExpanded: store.isExpanded(folder.id),
-                            onToggleExpand: {
-                                withAnimation(.snappy(duration: 0.2)) {
-                                    store.toggleExpanded(folder.id)
-                                }
-                            },
-                            onDropPayload: { payloads in
-                                handleDrop(payloads: payloads, targetFolderID: folder.id)
-                            },
-                            onNewNotebookHere: { onRequestNewNotebook(folder.id) },
-                            onNewSubfolder: {
-                                folderToCreateParentID = folder.id
-                                showingCreateFolder = true
-                            },
-                            onEdit: { folderToEdit = folder },
-                            onMove: { folderToMove = folder },
-                            onDelete: { folderToDelete = folder }
-                        )
+        ScrollView {
+            GlassEffectContainer(spacing: 6) {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    // Section header + Root drop target
+                    HStack {
+                        Text("BIBLIOTECA")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if isRootDropTargeted {
+                            Label("Soltar en raíz", systemImage: "tray.and.arrow.down")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .liquidGlassCapsule(tint: Color.accentColor.opacity(0.22))
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+                    .padding(.bottom, 2)
+                    .contentShape(Rectangle())
+                    .dropDestination(for: String.self) { items, _ in
+                        handleDrop(payloads: items, targetFolderID: nil)
+                    } isTargeted: { targeted in
+                        withAnimation(.snappy(duration: 0.16)) {
+                            isRootDropTargeted = targeted
+                        }
+                    }
 
-                    case .notebook(let notebook):
-                        NotebookSidebarRow(
-                            notebook: notebook,
-                            isActive: store.activeTabID == notebook.id,
-                            depth: row.depth,
-                            onTap: { store.openNotebook(notebook.id) },
-                            onRename: {
-                                notebookToRename = notebook
-                                renameNotebookText = notebook.title
-                            },
-                            onMove: { notebookToMove = notebook },
-                            onExportPDF: { onRequestExportPDF(notebook) },
-                            onDelete: { notebookToDelete = notebook }
+                    ForEach(visibleRows) { row in
+                        switch row.kind {
+                        case .folder(let folder, let childCount):
+                            FolderSidebarRow(
+                                folder: folder,
+                                depth: row.depth,
+                                childCount: childCount,
+                                isExpanded: store.isExpanded(folder.id),
+                                onToggleExpand: {
+                                    withAnimation(.snappy(duration: 0.22)) {
+                                        store.toggleExpanded(folder.id)
+                                    }
+                                },
+                                onDropPayload: { payloads in
+                                    handleDrop(payloads: payloads, targetFolderID: folder.id)
+                                },
+                                onNewNotebookHere: { onRequestNewNotebook(folder.id) },
+                                onNewSubfolder: {
+                                    folderToCreateParentID = folder.id
+                                    showingCreateFolder = true
+                                },
+                                onEdit: { folderToEdit = folder },
+                                onMove: { folderToMove = folder },
+                                onDelete: { folderToDelete = folder }
+                            )
+
+                        case .notebook(let notebook):
+                            NotebookSidebarRow(
+                                notebook: notebook,
+                                isActive: store.activeTabID == notebook.id,
+                                depth: row.depth,
+                                onTap: { store.openNotebook(notebook.id) },
+                                onRename: {
+                                    notebookToRename = notebook
+                                    renameNotebookText = notebook.title
+                                },
+                                onMove: { notebookToMove = notebook },
+                                onExportPDF: { onRequestExportPDF(notebook) },
+                                onDelete: { notebookToDelete = notebook }
+                            )
+                        }
+                    }
+
+                    // Bottom root drop zone so dragging a notebook OUT of any folder is effortless
+                    HStack {
+                        Spacer()
+                        Label(
+                            isRootDropTargeted ? "Suelta para sacar a la raíz" : "Arrastra cuadernos sobre cualquier carpeta",
+                            systemImage: isRootDropTargeted ? "tray.and.arrow.down.fill" : "hand.draw"
                         )
+                        .font(.caption2)
+                        .foregroundStyle(isRootDropTargeted ? Color.accentColor : Color.secondary.opacity(0.65))
+                        Spacer()
+                    }
+                    .padding(.vertical, 16)
+                    .padding(.horizontal, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(
+                                isRootDropTargeted ? Color.accentColor : Color.clear,
+                                style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+                            )
+                    )
+                    .contentShape(Rectangle())
+                    .dropDestination(for: String.self) { items, _ in
+                        handleDrop(payloads: items, targetFolderID: nil)
+                    } isTargeted: { targeted in
+                        withAnimation(.snappy(duration: 0.16)) {
+                            isRootDropTargeted = targeted
+                        }
                     }
                 }
-            } header: {
-                HStack {
-                    Text("Cuadernos")
-                    Spacer()
-                    if isRootDropTargeted {
-                        Text("Soltar en raíz")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.tint)
-                    }
-                }
-                .dropDestination(for: String.self) { items, _ in
-                    handleDrop(payloads: items, targetFolderID: nil)
-                } isTargeted: { targeted in
-                    isRootDropTargeted = targeted
-                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 24)
             }
         }
-        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
         .navigationTitle("JustANotesApp")
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -221,13 +267,19 @@ struct SidebarView: View {
         guard let payload = payloads.first else { return false }
         if payload.hasPrefix("notebook:"),
            let id = UUID(uuidString: String(payload.dropFirst("notebook:".count))) {
-            store.moveNotebook(id: id, toFolderID: targetFolderID)
+            withAnimation(.snappy) {
+                store.moveNotebook(id: id, toFolderID: targetFolderID)
+            }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             return true
         }
         if payload.hasPrefix("folder:"),
            let id = UUID(uuidString: String(payload.dropFirst("folder:".count))),
            id != targetFolderID {
-            store.moveFolder(id: id, toParentID: targetFolderID)
+            withAnimation(.snappy) {
+                store.moveFolder(id: id, toParentID: targetFolderID)
+            }
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             return true
         }
         return false
@@ -250,44 +302,72 @@ private struct FolderSidebarRow: View {
     @State private var isDropTargeted = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: onToggleExpand) {
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 16, height: 16)
-            }
-            .buttonStyle(.plain)
+        HStack(spacing: 10) {
+            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 14, height: 14)
 
-            Image(systemName: isExpanded ? "folder.fill" : "folder")
-                .foregroundStyle(folder.color)
-                .font(.body)
+            ZStack {
+                Circle()
+                    .fill(folder.color.opacity(0.22))
+                    .frame(width: 28, height: 28)
+                Image(systemName: isExpanded ? "folder.fill" : "folder")
+                    .foregroundStyle(folder.color)
+                    .font(.system(size: 13.5, weight: .semibold))
+            }
 
             Text(folder.name)
-                .font(.body.weight(.medium))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
 
             Spacer(minLength: 4)
 
-            if childCount > 0 {
+            if isDropTargeted {
+                Text("Guardar aquí")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(folder.color)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(folder.color.opacity(0.20)))
+            } else if childCount > 0 {
                 Text("\(childCount)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.primary.opacity(0.08)))
             }
         }
-        .padding(.leading, CGFloat(depth) * 16)
-        .padding(.vertical, 3)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onToggleExpand)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isDropTargeted ? Color.accentColor.opacity(0.22) : Color.clear)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .liquidGlassCard(
+            cornerRadius: 14,
+            interactive: true,
+            tint: isDropTargeted ? folder.color.opacity(0.32) : folder.color.opacity(0.08)
         )
-        .draggable("folder:\(folder.id.uuidString)")
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(isDropTargeted ? folder.color : Color.clear, lineWidth: 2)
+        )
+        .padding(.leading, CGFloat(depth) * 16)
+        .onTapGesture(perform: onToggleExpand)
+        .draggable("folder:\(folder.id.uuidString)") {
+            Label(folder.name, systemImage: "folder.fill")
+                .foregroundStyle(folder.color)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .liquidGlassCapsule(tint: folder.color.opacity(0.22))
+        }
         .dropDestination(for: String.self) { items, _ in
             onDropPayload(items)
         } isTargeted: { targeted in
-            isDropTargeted = targeted
+            withAnimation(.snappy(duration: 0.16)) {
+                isDropTargeted = targeted
+            }
         }
         .contextMenu {
             Button(action: onNewNotebookHere) {
@@ -328,45 +408,76 @@ private struct NotebookSidebarRow: View {
     let onDelete: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 10) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+        HStack(spacing: 10) {
+            // Miniature paper thumbnail with subtle lines
+            ZStack {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(notebook.paperConfig.backgroundColor)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.28), lineWidth: 1)
-                    )
-                    .frame(width: 16, height: 21)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(notebook.title)
-                        .font(.subheadline.weight(isActive ? .semibold : .regular))
-                        .foregroundStyle(isActive ? Color.accentColor : Color.primary)
-                        .lineLimit(1)
-
-                    HStack(spacing: 4) {
-                        Text(notebook.paperConfig.paperSize.displayName)
-                        Text("·")
-                        Text(notebook.paperConfig.layoutMode == .infiniteVertical ? "Infinito" : "\(notebook.pages.count) pág.")
+                if notebook.paperConfig.ruledLines.enabled {
+                    VStack(spacing: 4) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            Rectangle()
+                                .fill(Color(hex: notebook.paperConfig.ruledLines.colorHex, opacity: max(0.25, notebook.paperConfig.ruledLines.opacity)))
+                                .frame(height: 0.7)
+                                .padding(.horizontal, 3)
+                        }
                     }
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 4)
-
-                if isActive {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 6, height: 6)
                 }
             }
-            .padding(.leading, CGFloat(depth) * 16 + 18)
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
+            .frame(width: 18, height: 24)
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.32), lineWidth: 1)
+            )
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(notebook.title)
+                    .font(.subheadline.weight(isActive ? .semibold : .medium))
+                    .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+                    .lineLimit(1)
+
+                HStack(spacing: 4) {
+                    Text(notebook.paperConfig.paperSize.displayName)
+                    Text("·")
+                    Text(notebook.paperConfig.layoutMode == .infiniteVertical ? "Infinito" : "\(notebook.pages.count) pág.")
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 4)
+
+            if isActive {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 7, height: 7)
+            }
         }
-        .buttonStyle(.plain)
-        .draggable("notebook:\(notebook.id.uuidString)")
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(
+            Group {
+                if isActive {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.clear)
+                        .liquidGlassCard(cornerRadius: 12, tint: Color.accentColor.opacity(0.22))
+                } else {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.primary.opacity(0.035))
+                }
+            }
+        )
+        .padding(.leading, CGFloat(depth) * 16 + 12)
+        .onTapGesture(perform: onTap)
+        .draggable("notebook:\(notebook.id.uuidString)") {
+            Label(notebook.title, systemImage: "book.closed.fill")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .liquidGlassCapsule(tint: Color.accentColor.opacity(0.28))
+        }
         .contextMenu {
             Button(action: onRename) {
                 Label("Renombrar", systemImage: "pencil")

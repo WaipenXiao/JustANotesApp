@@ -2,7 +2,9 @@ import UIKit
 
 protocol InteractivePhotoViewDelegate: AnyObject {
     func photoViewDidSelect(_ view: InteractivePhotoView)
-    func photoViewDidChangeFrame(_ view: InteractivePhotoView, newFrame: CGRect, committed: Bool)
+    func photoViewDidBeginInteractiveGesture(_ view: InteractivePhotoView)
+    func photoViewDidEndInteractiveGesture(_ view: InteractivePhotoView)
+    func photoViewDidChangeLogicalFrame(_ view: InteractivePhotoView, newLogicalFrame: CGRect, committed: Bool)
     func photoViewDidRequestCrop(_ view: InteractivePhotoView)
     func photoViewDidRequestDelete(_ view: InteractivePhotoView)
     func photoViewDidRequestBringToFront(_ view: InteractivePhotoView)
@@ -13,6 +15,14 @@ final class InteractivePhotoView: UIView {
     private(set) var item: CanvasImageItem
     weak var delegate: InteractivePhotoViewDelegate?
 
+    var currentZoomScale: CGFloat = 1.0 {
+        didSet {
+            if abs(oldValue - currentZoomScale) > 0.0005 {
+                applyZoomedFrame()
+            }
+        }
+    }
+
     private let imageView = UIImageView()
     private let borderLayer = CAShapeLayer()
     private var cornerHandles: [UIView] = []
@@ -20,8 +30,8 @@ final class InteractivePhotoView: UIView {
     private let actionBarBackground = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
 
     private var sourceImage: UIImage?
-    private var panStartFrame: CGRect = .zero
-    private var resizeStartFrame: CGRect = .zero
+    private var panStartLogicalFrame: CGRect = .zero
+    private var resizeStartLogicalFrame: CGRect = .zero
     private var activeResizeCorner: Int = 0
 
     var isSelected: Bool = false {
@@ -30,11 +40,12 @@ final class InteractivePhotoView: UIView {
         }
     }
 
-    init(item: CanvasImageItem, sourceImage: UIImage?) {
+    init(item: CanvasImageItem, sourceImage: UIImage?, zoomScale: CGFloat) {
         self.itemID = item.id
         self.item = item
         self.sourceImage = sourceImage
-        super.init(frame: item.frame)
+        self.currentZoomScale = max(0.1, zoomScale)
+        super.init(frame: .zero)
 
         clipsToBounds = false
         backgroundColor = .clear
@@ -53,6 +64,7 @@ final class InteractivePhotoView: UIView {
         setupActionBar()
         setupGestures()
         refreshImage()
+        applyZoomedFrame()
         updateSelectionAppearance()
     }
 
@@ -61,14 +73,21 @@ final class InteractivePhotoView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(item: CanvasImageItem, sourceImage: UIImage?) {
+    func update(item: CanvasImageItem, sourceImage: UIImage?, zoomScale: CGFloat) {
         self.item = item
         if let sourceImage {
             self.sourceImage = sourceImage
         }
-        self.frame = item.frame
+        self.currentZoomScale = max(0.1, zoomScale)
+        applyZoomedFrame()
         refreshImage()
         setNeedsLayout()
+    }
+
+    func applyZoomedFrame() {
+        let z = max(0.1, currentZoomScale)
+        let f = item.frame
+        self.frame = CGRect(x: f.origin.x * z, y: f.origin.y * z, width: f.width * z, height: f.height * z)
     }
 
     private func refreshImage() {
@@ -86,9 +105,9 @@ final class InteractivePhotoView: UIView {
             handle.backgroundColor = .white
             handle.layer.borderColor = UIColor.systemBlue.cgColor
             handle.layer.borderWidth = 2
-            handle.layer.cornerRadius = 9
+            handle.layer.cornerRadius = 10
             handle.layer.shadowColor = UIColor.black.cgColor
-            handle.layer.shadowOpacity = 0.28
+            handle.layer.shadowOpacity = 0.30
             handle.layer.shadowRadius = 3
             handle.layer.shadowOffset = .zero
 
@@ -100,10 +119,10 @@ final class InteractivePhotoView: UIView {
     }
 
     private func setupActionBar() {
-        actionBarBackground.layer.cornerRadius = 16
+        actionBarBackground.layer.cornerRadius = 17
         actionBarBackground.clipsToBounds = true
         actionBarBackground.layer.borderWidth = 0.5
-        actionBarBackground.layer.borderColor = UIColor.white.withAlphaComponent(0.22).cgColor
+        actionBarBackground.layer.borderColor = UIColor.white.withAlphaComponent(0.25).cgColor
         addSubview(actionBarBackground)
 
         actionBar.axis = .horizontal
@@ -130,12 +149,12 @@ final class InteractivePhotoView: UIView {
 
     private func makeActionButton(systemName: String, tint: UIColor, action: Selector) -> UIButton {
         let btn = UIButton(type: .system)
-        let config = UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+        let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         btn.setImage(UIImage(systemName: systemName, withConfiguration: config), for: .normal)
         btn.tintColor = tint
         btn.addTarget(self, action: action, for: .touchUpInside)
-        btn.widthAnchor.constraint(equalToConstant: 30).isActive = true
-        btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        btn.widthAnchor.constraint(equalToConstant: 32).isActive = true
+        btn.heightAnchor.constraint(equalToConstant: 30).isActive = true
         return btn
     }
 
@@ -152,7 +171,7 @@ final class InteractivePhotoView: UIView {
         imageView.frame = bounds
         borderLayer.path = UIBezierPath(roundedRect: bounds, cornerRadius: 4).cgPath
 
-        let handleSize: CGFloat = 18
+        let handleSize: CGFloat = 20
         let half = handleSize / 2
         let corners: [CGPoint] = [
             CGPoint(x: 0, y: 0),
@@ -164,22 +183,21 @@ final class InteractivePhotoView: UIView {
             cornerHandles[i].frame = CGRect(x: pt.x - half, y: pt.y - half, width: handleSize, height: handleSize)
         }
 
-        let barWidth: CGFloat = 118
-        let barHeight: CGFloat = 36
-        let barY: CGFloat = bounds.minY - barHeight - 10
+        let barWidth: CGFloat = 124
+        let barHeight: CGFloat = 38
         actionBarBackground.frame = CGRect(
             x: (bounds.width - barWidth) / 2,
-            y: barY,
+            y: bounds.minY - barHeight - 10,
             width: barWidth,
             height: barHeight
         )
     }
 
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        if bounds.insetBy(dx: -12, dy: -12).contains(point) {
+        if bounds.insetBy(dx: -14, dy: -14).contains(point) {
             return true
         }
-        if isSelected && actionBarBackground.frame.insetBy(dx: -6, dy: -6).contains(point) {
+        if isSelected && actionBarBackground.frame.insetBy(dx: -8, dy: -8).contains(point) {
             return true
         }
         return false
@@ -199,21 +217,23 @@ final class InteractivePhotoView: UIView {
 
     @objc private func onDragMove(_ gesture: UIPanGestureRecognizer) {
         guard let superview else { return }
-        if !isSelected {
-            delegate?.photoViewDidSelect(self)
-        }
+        let z = max(0.1, currentZoomScale)
         let translation = gesture.translation(in: superview)
         switch gesture.state {
         case .began:
-            panStartFrame = frame
+            if !isSelected { delegate?.photoViewDidSelect(self) }
+            delegate?.photoViewDidBeginInteractiveGesture(self)
+            panStartLogicalFrame = item.frame
         case .changed:
-            var next = panStartFrame
-            next.origin.x += translation.x
-            next.origin.y += translation.y
-            frame = next
-            delegate?.photoViewDidChangeFrame(self, newFrame: next, committed: false)
+            var next = panStartLogicalFrame
+            next.origin.x += translation.x / z
+            next.origin.y += translation.y / z
+            item.frame = next
+            applyZoomedFrame()
+            delegate?.photoViewDidChangeLogicalFrame(self, newLogicalFrame: next, committed: false)
         case .ended, .cancelled:
-            delegate?.photoViewDidChangeFrame(self, newFrame: frame, committed: true)
+            delegate?.photoViewDidChangeLogicalFrame(self, newLogicalFrame: item.frame, committed: true)
+            delegate?.photoViewDidEndInteractiveGesture(self)
         default:
             break
         }
@@ -221,43 +241,46 @@ final class InteractivePhotoView: UIView {
 
     @objc private func handleCornerResize(_ gesture: UIPanGestureRecognizer) {
         guard let superview, let handle = gesture.view else { return }
+        let z = max(0.1, currentZoomScale)
         let translation = gesture.translation(in: superview)
+        let dx = translation.x / z
         switch gesture.state {
         case .began:
-            resizeStartFrame = frame
+            delegate?.photoViewDidBeginInteractiveGesture(self)
+            resizeStartLogicalFrame = item.frame
             activeResizeCorner = handle.tag
         case .changed:
-            let aspect = max(0.1, resizeStartFrame.width / max(1, resizeStartFrame.height))
-            var next = resizeStartFrame
+            let aspect = max(0.1, resizeStartLogicalFrame.width / max(1, resizeStartLogicalFrame.height))
+            var next = resizeStartLogicalFrame
             let minDim: CGFloat = 48
 
             switch activeResizeCorner {
             case 3: // Bottom-Right
-                let newW = max(minDim, resizeStartFrame.width + translation.x)
-                let newH = max(minDim, newW / aspect)
-                next.size = CGSize(width: newW, height: newH)
+                let newW = max(minDim, resizeStartLogicalFrame.width + dx)
+                next.size = CGSize(width: newW, height: max(minDim, newW / aspect))
             case 2: // Bottom-Left
-                let newW = max(minDim, resizeStartFrame.width - translation.x)
-                let newH = max(minDim, newW / aspect)
-                next.origin.x = resizeStartFrame.maxX - newW
-                next.size = CGSize(width: newW, height: newH)
+                let newW = max(minDim, resizeStartLogicalFrame.width - dx)
+                next.origin.x = resizeStartLogicalFrame.maxX - newW
+                next.size = CGSize(width: newW, height: max(minDim, newW / aspect))
             case 1: // Top-Right
-                let newW = max(minDim, resizeStartFrame.width + translation.x)
+                let newW = max(minDim, resizeStartLogicalFrame.width + dx)
                 let newH = max(minDim, newW / aspect)
-                next.origin.y = resizeStartFrame.maxY - newH
+                next.origin.y = resizeStartLogicalFrame.maxY - newH
                 next.size = CGSize(width: newW, height: newH)
             default: // Top-Left
-                let newW = max(minDim, resizeStartFrame.width - translation.x)
+                let newW = max(minDim, resizeStartLogicalFrame.width - dx)
                 let newH = max(minDim, newW / aspect)
-                next.origin.x = resizeStartFrame.maxX - newW
-                next.origin.y = resizeStartFrame.maxY - newH
+                next.origin.x = resizeStartLogicalFrame.maxX - newW
+                next.origin.y = resizeStartLogicalFrame.maxY - newH
                 next.size = CGSize(width: newW, height: newH)
             }
 
-            frame = next
-            delegate?.photoViewDidChangeFrame(self, newFrame: next, committed: false)
+            item.frame = next
+            applyZoomedFrame()
+            delegate?.photoViewDidChangeLogicalFrame(self, newLogicalFrame: next, committed: false)
         case .ended, .cancelled:
-            delegate?.photoViewDidChangeFrame(self, newFrame: frame, committed: true)
+            delegate?.photoViewDidChangeLogicalFrame(self, newLogicalFrame: item.frame, committed: true)
+            delegate?.photoViewDidEndInteractiveGesture(self)
         default:
             break
         }
