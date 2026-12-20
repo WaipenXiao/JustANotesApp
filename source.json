@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.14",
-      "versionDate": "2026-12-20T18:15:15Z",
-      "versionDescription": "Polish static tool bar (unclipped lifted tips, left-aligned after actions, chromatic Liquid Glass), ergonomic upper-left crescent Squeeze palette, and strip Insert Space Above from Lasso menu",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.14/JustANotesApp.ipa",
-      "size": 1144575,
+      "version": "1.0.15",
+      "versionDate": "2026-12-20T18:23:56Z",
+      "versionDescription": "Use 100% pure native Apple Liquid Glass (remove all fake blurs/gradients/rims), fix tight top bar width & bottom flush mask, and add clean spacing in Squeeze arc",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.15/JustANotesApp.ipa",
+      "size": 1118600,
       "versions": [
+        {
+          "version": "1.0.15",
+          "buildVersion": "15",
+          "date": "2026-12-20T18:23:56Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.15/JustANotesApp.ipa",
+          "size": 1118600,
+          "sha256": "47968c21e73f6707b8e4073258fa35a6406ae841272bf613a1c919655e366cfa",
+          "minOSVersion": "26.0",
+          "localizedDescription": "Use 100% pure native Apple Liquid Glass (remove all fake blurs/gradients/rims), fix tight top bar width & bottom flush mask, and add clean spacing in Squeeze arc"
+        },
         {
           "version": "1.0.14",
           "buildVersion": "14",
