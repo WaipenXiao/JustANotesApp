@@ -209,32 +209,18 @@ struct DockToolSlot: Identifiable, Codable, Hashable {
         return PKInkingTool(inkType, color: pkColor, width: effectivePencilKitWidth())
     }
 
-    /// Builds a 100% genuine native Apple `PKToolPickerItem` (no duplicate types, no custom identifier bugs)
-    /// so drawing, Apple Pencil Pro Squeeze, Double-Tap, Hover, and Liquid Glass work flawlessly.
-    func makeToolPickerItem(forDarkPaper isDarkPaper: Bool) -> PKToolPickerItem {
-        if let inkType = kind.inkType {
-            let alpha: CGFloat = kind == .marker ? CGFloat(max(0.1, min(1.0, opacity))) : 1.0
-            let pkColor = Self.pencilKitColor(fromVisualHex: colorHex, alpha: alpha, isDarkPaper: isDarkPaper)
-            return PKToolPickerInkingItem(
-                type: inkType,
-                color: pkColor,
-                width: effectivePencilKitWidth()
-            )
+    /// Returns the real native `PKTool` applied directly to `PKCanvasView`.
+    func makePKTool(forDarkPaper isDarkPaper: Bool, overrideColorHex: String? = nil) -> PKTool {
+        if let ink = makePKInkingTool(forDarkPaper: isDarkPaper, overrideColorHex: overrideColorHex) {
+            return ink
         }
-
         switch kind {
         case .eraser:
-            if eraserIsVector {
-                return PKToolPickerEraserItem(type: .vector)
-            } else {
-                return PKToolPickerEraserItem(type: .bitmap, width: max(2.0, width))
-            }
+            return eraserIsVector ? PKEraserTool(.vector) : PKEraserTool(.bitmap, width: max(2.0, width))
         case .lasso:
-            return PKToolPickerLassoItem()
-        case .ruler:
-            return PKToolPickerRulerItem()
+            return PKLassoTool()
         default:
-            return PKToolPickerLassoItem()
+            return PKLassoTool()
         }
     }
 }
@@ -361,14 +347,16 @@ final class ToolPaletteStore {
         commitStructuralChange()
     }
 
+    func updateEraserMode(isVector: Bool) {
+        if let idx = slots.firstIndex(where: { $0.kind == .eraser }) {
+            slots[idx].eraserIsVector = isVector
+            persist()
+        }
+    }
+
     func resetToDefaults() {
         slots = Self.defaultSlots()
         commitStructuralChange()
-    }
-
-    func makePKToolPickerItems(forDarkPaper isDarkPaper: Bool) -> [PKToolPickerItem] {
-        let activeSlots = slots.isEmpty ? Self.defaultSlots() : slots
-        return activeSlots.map { $0.makeToolPickerItem(forDarkPaper: isDarkPaper) }
     }
 
     private func commitStructuralChange() {

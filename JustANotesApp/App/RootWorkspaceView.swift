@@ -12,7 +12,6 @@ struct RootWorkspaceView: View {
     @State private var showingCamera = false
     @State private var showingPhotoPicker = false
     @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var showingPrecisePenPopover = false
     @State private var showingPaperSettings = false
 
     private var topBarLeadingOffset: CGFloat {
@@ -44,12 +43,14 @@ struct RootWorkspaceView: View {
                 }
             }
 
-            // 2. Floating Apple Notes-style Liquid Glass Top Bar + Slim Chrome Tabs
+            // 2. Top Chrome Tabs (Row 1) + Static Liquid Glass Controls & Apple-Style Tool Bar (Row 2)
+            // Both rows shift cleanly to the right whenever the floating left sidebar opens!
             VStack(alignment: .leading, spacing: 8) {
-                floatingTopBar
                 if !store.openTabIDs.isEmpty {
                     TabBarView(store: store)
                 }
+
+                floatingTopBar
 
                 if let activeNotebook = store.activeNotebook {
                     HStack {
@@ -60,18 +61,9 @@ struct RootWorkspaceView: View {
             }
             .padding(.leading, topBarLeadingOffset)
             .padding(.trailing, 14)
-            .padding(.top, 10)
+            .padding(.top, 8)
             .animation(.spring(response: 0.30, dampingFraction: 0.86), value: isSidebarPresented)
             .zIndex(15)
-
-            // 2.5. Dimension-2 Floating Liquid Glass Per-Tool Color Sub-Selector
-            if store.activeNotebook != nil {
-                FloatingToolColorBar(
-                    commandBus: commandBus,
-                    isSidebarPresented: isSidebarPresented
-                )
-                .zIndex(20)
-            }
 
             // 3. Giant Floating Liquid Glass Sidebar Drop OVER the left side of the notebook
             if isSidebarPresented {
@@ -93,10 +85,15 @@ struct RootWorkspaceView: View {
                 )
                 .padding(.leading, 12)
                 .padding(.top, 10)
-                .padding(.bottom, max(14, commandBus.toolPickerLeftBottomInset))
-                .animation(.snappy(duration: 0.22), value: commandBus.toolPickerLeftBottomInset)
+                .padding(.bottom, 14)
                 .transition(.move(edge: .leading).combined(with: .opacity))
                 .zIndex(30)
+            }
+
+            // 4. Apple Pencil Pro 2-Level Curved Liquid Glass Squeeze Palette
+            if store.activeNotebook != nil {
+                SqueezePaletteOverlay(commandBus: commandBus)
+                    .zIndex(40)
             }
         }
         .sheet(isPresented: $showingNewNotebookSheet, onDismiss: {
@@ -123,9 +120,6 @@ struct RootWorkspaceView: View {
                     }
                 }
             }
-        }
-        .onChange(of: showingPrecisePenPopover) { _, open in
-            if !open { commandBus.restorePencilResponder() }
         }
         .onChange(of: showingPaperSettings) { _, open in
             if !open { commandBus.restorePencilResponder() }
@@ -160,13 +154,14 @@ struct RootWorkspaceView: View {
         }
     }
 
-    // MARK: - Floating Apple Notes-Style Liquid Glass Top Capsules (Full 44pt Touch Targets!)
+    // MARK: - Top Row 2: Left Document Actions Capsule + Center-Right Static Apple Liquid Glass Tool Bar
 
     private var floatingTopBar: some View {
         GlassEffectContainer(spacing: 10) {
-            ZStack {
-                // Leading cluster: Sidebar drop toggle + Undo / Redo capsule
-                HStack(spacing: 10) {
+            HStack(spacing: 10) {
+                // Leading capsule right under the open tabs: Sidebar toggle + Undo/Redo + Photos + Paper + Export
+                if !isSidebarPresented || store.activeNotebook != nil {
+                    HStack(spacing: 2) {
                     if !isSidebarPresented {
                         Button {
                             withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
@@ -174,87 +169,44 @@ struct RootWorkspaceView: View {
                             }
                         } label: {
                             Image(systemName: "sidebar.left")
-                                .font(.system(size: 17, weight: .medium))
+                                .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(Color.primary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Circle())
-                                .liquidGlassCapsule(interactive: true)
+                                .frame(width: 40, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help("Mostrar carpetas")
                     }
 
-                    if store.activeNotebook != nil {
-                        HStack(spacing: 2) {
-                            Button {
-                                commandBus.undo()
-                            } label: {
-                                Image(systemName: "arrow.uturn.backward")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(commandBus.canUndo ? Color.primary : Color.secondary.opacity(0.4))
-                                    .frame(width: 42, height: 42)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!commandBus.canUndo)
-
-                            Button {
-                                commandBus.redo()
-                            } label: {
-                                Image(systemName: "arrow.uturn.forward")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(commandBus.canRedo ? Color.primary : Color.secondary.opacity(0.4))
-                                    .frame(width: 42, height: 42)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!commandBus.canRedo)
-                        }
-                        .padding(.horizontal, 4)
-                        .liquidGlassCapsule()
-                    }
-
-                    Spacer(minLength: 0)
-                }
-
-                // True dead-center Liquid Glass tools capsule (exact horizontal center!)
-                if let activeNotebook = store.activeNotebook {
-                    HStack(spacing: 2) {
+                    if let activeNotebook = store.activeNotebook {
                         Button {
-                            showingPrecisePenPopover.toggle()
+                            commandBus.undo()
                         } label: {
-                            HStack(spacing: 6) {
-                                if commandBus.currentToolIsInking {
-                                    Circle()
-                                        .fill(Color(hex: commandBus.currentToolColorHex))
-                                        .frame(width: 11, height: 11)
-                                        .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.8))
-                                } else {
-                                    Image(systemName: "slider.horizontal.3")
-                                        .font(.system(size: 13, weight: .medium))
-                                }
-                                Text(commandBus.currentToolSupportsWidth
-                                     ? String(format: "%.1f", commandBus.currentToolWidth)
-                                     : commandBus.currentToolLabel)
-                                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(height: 42)
-                            .contentShape(Rectangle())
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(commandBus.canUndo ? Color.primary : Color.secondary.opacity(0.4))
+                                .frame(width: 38, height: 42)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .popover(isPresented: $showingPrecisePenPopover) {
-                            PrecisePenPopover(
-                                commandBus: commandBus,
-                                isDarkPaper: activeNotebook.paperConfig.isDarkBackground,
-                                onOpenPaletteEditor: {
-                                    showingPrecisePenPopover = false
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                        commandBus.openPaletteEditor(for: nil)
-                                    }
-                                }
-                            )
+                        .disabled(!commandBus.canUndo)
+
+                        Button {
+                            commandBus.redo()
+                        } label: {
+                            Image(systemName: "arrow.uturn.forward")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(commandBus.canRedo ? Color.primary : Color.secondary.opacity(0.4))
+                                .frame(width: 38, height: 42)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .disabled(!commandBus.canRedo)
+
+                        Rectangle()
+                            .fill(Color.white.opacity(0.14))
+                            .frame(width: 1, height: 20)
+                            .padding(.horizontal, 3)
 
                         Menu {
                             Button {
@@ -276,8 +228,8 @@ struct RootWorkspaceView: View {
                             }
                         } label: {
                             Image(systemName: "photo.badge.plus")
-                                .font(.system(size: 16, weight: .medium))
-                                .frame(width: 42, height: 42)
+                                .font(.system(size: 15, weight: .medium))
+                                .frame(width: 38, height: 42)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -287,9 +239,9 @@ struct RootWorkspaceView: View {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         } label: {
                             Image(systemName: commandBus.drawOverPhotosMode ? "pencil.and.outline" : "hand.point.up.left.fill")
-                                .font(.system(size: 16, weight: .medium))
+                                .font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(commandBus.drawOverPhotosMode ? Color.primary : Color.orange)
-                                .frame(width: 42, height: 42)
+                                .frame(width: 38, height: 42)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -301,8 +253,8 @@ struct RootWorkspaceView: View {
                             showingPaperSettings.toggle()
                         } label: {
                             Image(systemName: "doc.plaintext")
-                                .font(.system(size: 16, weight: .medium))
-                                .frame(width: 42, height: 42)
+                                .font(.system(size: 15, weight: .medium))
+                                .frame(width: 38, height: 42)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -315,8 +267,8 @@ struct RootWorkspaceView: View {
                                 commandBus.addPage()
                             } label: {
                                 Image(systemName: "doc.badge.plus")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .frame(width: 42, height: 42)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .frame(width: 38, height: 42)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -327,16 +279,39 @@ struct RootWorkspaceView: View {
                             exportPDF(for: activeNotebook)
                         } label: {
                             Image(systemName: "square.and.arrow.up")
-                                .font(.system(size: 15, weight: .medium))
+                                .font(.system(size: 14, weight: .medium))
                                 .offset(y: -0.5)
-                                .frame(width: 42, height: 42)
+                                .frame(width: 38, height: 42)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .help("Exportar PDF")
                     }
-                    .padding(.horizontal, 6)
-                    .liquidGlassCapsule()
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 46)
+                .background(Color.black.opacity(0.001))
+                .onTapGesture {}
+                .liquidGlassCapsule()
+                }
+
+                Spacer(minLength: 8)
+
+                // Center-Right Static Apple-Style Liquid Glass Tool Bar (NEVER moves or minimizes!)
+                if let activeNotebook = store.activeNotebook {
+                    ViewThatFits(in: .horizontal) {
+                        StaticAppleToolBar(
+                            commandBus: commandBus,
+                            isDarkPaper: activeNotebook.paperConfig.isDarkBackground
+                        )
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            StaticAppleToolBar(
+                                commandBus: commandBus,
+                                isDarkPaper: activeNotebook.paperConfig.isDarkBackground
+                            )
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity)

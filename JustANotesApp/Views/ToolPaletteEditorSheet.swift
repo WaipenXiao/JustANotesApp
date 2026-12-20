@@ -160,7 +160,7 @@ struct ToolPaletteEditorSheet: View {
                 } header: {
                     Text("Herramientas (\(paletteStore.slots.count))")
                 } footer: {
-                    Text("Toca cualquier herramienta para elegir sus colores rápidos propios y su grosor exacto. Al seleccionarla, su barra de colores aparecerá pegada a la paleta de Apple.")
+                    Text("Toca cualquier herramienta para elegir sus colores propios y su grosor exacto. Aparecerán tanto en la barra fija superior como en el arco al apretar el Apple Pencil Pro.")
                 }
 
                 // Add any missing tool type
