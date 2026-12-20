@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.9",
-      "versionDate": "2026-12-20T16:38:40Z",
-      "versionDescription": "Live 100% magnetic zoom detent, strict vertical lock <=100%, persist last notebook format, and sidebar polish",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.9/JustANotesApp.ipa",
-      "size": 903297,
+      "version": "1.0.10",
+      "versionDate": "2026-12-20T16:52:35Z",
+      "versionDescription": "Customizable multi-pen PKToolPicker palette editor, dark-mode color accuracy, and firmer 100% magnetic zoom detent",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.10/JustANotesApp.ipa",
+      "size": 1027965,
       "versions": [
+        {
+          "version": "1.0.10",
+          "buildVersion": "10",
+          "date": "2026-12-20T16:52:35Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.10/JustANotesApp.ipa",
+          "size": 1027965,
+          "sha256": "2262297ecd9d76e3dfee119ae12c3cad1c5509d026471ae42d6ae24cfd000d00",
+          "minOSVersion": "26.0",
+          "localizedDescription": "Customizable multi-pen PKToolPicker palette editor, dark-mode color accuracy, and firmer 100% magnetic zoom detent"
+        },
         {
           "version": "1.0.9",
           "buildVersion": "9",
