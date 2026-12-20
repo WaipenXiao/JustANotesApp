@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.15",
-      "versionDate": "2026-12-20T18:23:56Z",
-      "versionDescription": "Use 100% pure native Apple Liquid Glass (remove all fake blurs/gradients/rims), fix tight top bar width & bottom flush mask, and add clean spacing in Squeeze arc",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.15/JustANotesApp.ipa",
-      "size": 1118600,
+      "version": "1.0.16",
+      "versionDate": "2026-12-20T18:33:49Z",
+      "versionDescription": "Apply .glassEffect directly on tool bar and Squeeze arc containers so icons render crisply in front of Liquid Glass",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.16/JustANotesApp.ipa",
+      "size": 1124225,
       "versions": [
+        {
+          "version": "1.0.16",
+          "buildVersion": "16",
+          "date": "2026-12-20T18:33:49Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.16/JustANotesApp.ipa",
+          "size": 1124225,
+          "sha256": "c52d3d4e40ddd0009a8c39d488b5807100a92043eac1f33304b2ec0bd915c758",
+          "minOSVersion": "26.0",
+          "localizedDescription": "Apply .glassEffect directly on tool bar and Squeeze arc containers so icons render crisply in front of Liquid Glass"
+        },
         {
           "version": "1.0.15",
           "buildVersion": "15",
