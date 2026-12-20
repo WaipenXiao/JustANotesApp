@@ -2,10 +2,9 @@ import SwiftUI
 import UIKit
 
 /// Static top-mounted Apple Notes-inspired Liquid Glass tool dock:
-/// - Never drifts, never minimizes into a corner bubble, never steals canvas space
-/// - Renders Apple-style vertical tool illustrations that lift smoothly when selected
-/// - Shows the active tool's own Dimension-2 favorite color circles right beside the tools (1-tap switch!)
-/// - Tapping an already-selected tool opens a clean Liquid Glass popover for that tool's colors, exact ±0.1 width, or eraser mode
+/// - Positioned immediately after the left document-actions capsule (ideal for right-handed users!)
+/// - Never drifts, never minimizes into a corner bubble, never clips lifted tool tips at the top
+/// - Real chromatic Liquid Glass refraction: active tool & color swatches subtly reflect into the crystal body and beveled rim
 struct StaticAppleToolBar: View {
     @Bindable var commandBus: CanvasCommandBus
     let isDarkPaper: Bool
@@ -16,123 +15,229 @@ struct StaticAppleToolBar: View {
         commandBus.paletteStore.slot(forKind: commandBus.activeToolKind)
     }
 
+    private var activeAccentColor: Color {
+        if let slot = activeSlot, slot.kind.isInking {
+            return Color(hex: commandBus.currentToolColorHex)
+        }
+        return Color.white
+    }
+
+    private var swatchRimColors: [Color] {
+        if let slot = activeSlot, slot.kind.isInking, !slot.favoriteColors.isEmpty {
+            return [activeAccentColor.opacity(0.65)]
+                + slot.favoriteColors.map { Color(hex: $0).opacity(0.55) }
+                + [Color.white.opacity(0.28)]
+        }
+        return [
+            Color.white.opacity(0.32),
+            Color.white.opacity(0.14),
+            Color.white.opacity(0.26)
+        ]
+    }
+
     var body: some View {
-        HStack(spacing: 4) {
-            // Dimension 1: All user-configured tools in exact custom order
-            HStack(spacing: 2) {
-                ForEach(commandBus.paletteStore.slots) { slot in
-                    let isSelected = isSlotActive(slot)
-                    Button {
-                        handleToolTap(slot)
-                    } label: {
-                        ZStack(alignment: .bottom) {
-                            AppleToolGraphic(
-                                kind: slot.kind,
-                                colorHex: slot.colorHex,
-                                eraserIsVector: slot.kind == .eraser ? commandBus.eraserIsVector : true
-                            )
-                            .offset(y: isSelected ? -2 : 9)
-                            .scaleEffect(isSelected ? 1.06 : 0.94)
-                            .shadow(
-                                color: isSelected && slot.kind.isInking
-                                    ? Color(hex: slot.colorHex).opacity(0.45)
-                                    : .black.opacity(0.25),
-                                radius: isSelected ? 6 : 2,
-                                y: 2
-                            )
-                            .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isSelected)
-                        }
-                        .frame(width: 36, height: 46)
-                        .clipped()
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: Binding(
-                        get: { popoverToolKind == slot.kind },
-                        set: { if !$0 { popoverToolKind = nil } }
-                    )) {
-                        toolQuickPopover(for: slot)
-                    }
-                }
-            }
+        ZStack(alignment: .bottom) {
+            // Layer 0: True iPadOS 26 Liquid Glass capsule with real internal chromatic light caustics & color-tinted specular rim
+            liquidGlassBackdrop
 
-            // Dimension 2: Active tool's own favorite color circles right beside the tools (1-tap switch!)
-            if let slot = activeSlot, slot.kind.isInking, !slot.favoriteColors.isEmpty {
-                Rectangle()
-                    .fill(Color.white.opacity(0.16))
-                    .frame(width: 1, height: 22)
-                    .padding(.horizontal, 4)
-
-                HStack(spacing: 4) {
-                    ForEach(Array(slot.favoriteColors.enumerated()), id: \.offset) { _, hex in
-                        let isColorSelected = commandBus.currentToolColorHex.caseInsensitiveCompare(hex) == .orderedSame
+            // Layer 1: Tools + Dimension-2 color circles + width pill + editor trigger
+            // Bottom clips cleanly to the capsule curve; top stays open so lifted selected tool tips NEVER clip!
+            HStack(alignment: .bottom, spacing: 4) {
+                // Dimension 1: All user-configured tools in exact custom order
+                HStack(alignment: .bottom, spacing: 3) {
+                    ForEach(commandBus.paletteStore.slots) { slot in
+                        let isSelected = isSlotActive(slot)
                         Button {
-                            commandBus.setToolColor(hex: hex)
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            handleToolTap(slot)
                         } label: {
-                            Circle()
-                                .fill(Color(hex: hex))
-                                .frame(width: isColorSelected ? 22 : 19, height: isColorSelected ? 22 : 19)
-                                .overlay(
+                            ZStack(alignment: .bottom) {
+                                // Subtle chromatic caustic glow directly behind selected/colored tool
+                                if slot.kind.isInking {
                                     Circle()
-                                        .strokeBorder(
-                                            isColorSelected ? Color.white : Color.white.opacity(0.28),
-                                            lineWidth: isColorSelected ? 2.2 : 0.9
-                                        )
+                                        .fill(Color(hex: slot.colorHex).opacity(isSelected ? 0.34 : 0.14))
+                                        .frame(width: 28, height: 28)
+                                        .blur(radius: isSelected ? 9 : 7)
+                                        .offset(y: -6)
+                                }
+
+                                AppleToolGraphic(
+                                    kind: slot.kind,
+                                    colorHex: slot.colorHex,
+                                    eraserIsVector: slot.kind == .eraser ? commandBus.eraserIsVector : true
                                 )
-                                .shadow(color: isColorSelected ? Color(hex: hex).opacity(0.55) : .clear, radius: 4)
-                                .frame(width: 30, height: 38)
-                                .contentShape(Circle())
+                                .offset(y: isSelected ? -6 : 8)
+                                .scaleEffect(isSelected ? 1.08 : 0.94, anchor: .bottom)
+                                .shadow(
+                                    color: isSelected && slot.kind.isInking
+                                        ? Color(hex: slot.colorHex).opacity(0.55)
+                                        : .black.opacity(0.30),
+                                    radius: isSelected ? 7 : 2,
+                                    y: 2
+                                )
+                                .animation(.spring(response: 0.24, dampingFraction: 0.76), value: isSelected)
+                            }
+                            .frame(width: 34, height: 58, alignment: .bottom)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .popover(isPresented: Binding(
+                            get: { popoverToolKind == slot.kind },
+                            set: { if !$0 { popoverToolKind = nil } }
+                        )) {
+                            toolQuickPopover(for: slot)
+                        }
                     }
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.95)))
-            }
+                // Clip ONLY the bottom to match the 46pt glass capsule edge; keep top wide open so lifted tips NEVER clip!
+                .mask(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 23,
+                        bottomTrailingRadius: 23,
+                        topTrailingRadius: 0,
+                        style: .continuous
+                    )
+                    .frame(height: 84)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                )
 
-            // Compact live width pill (tap for exact ±0.1 width + auto-return + finger toggle)
-            if commandBus.currentToolSupportsWidth {
-                Rectangle()
-                    .fill(Color.white.opacity(0.16))
-                    .frame(width: 1, height: 22)
-                    .padding(.horizontal, 4)
+                // Dimension 2: Active tool's own favorite color circles right beside the tools (1-tap switch!)
+                if let slot = activeSlot, slot.kind.isInking, !slot.favoriteColors.isEmpty {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.16))
+                        .frame(width: 1, height: 22)
+                        .padding(.horizontal, 4)
+                        .frame(height: 46)
 
+                    HStack(spacing: 4) {
+                        ForEach(Array(slot.favoriteColors.enumerated()), id: \.offset) { _, hex in
+                            let isColorSelected = commandBus.currentToolColorHex.caseInsensitiveCompare(hex) == .orderedSame
+                            Button {
+                                commandBus.setToolColor(hex: hex)
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            } label: {
+                                ZStack {
+                                    // Ambient chromatic bleed into the glass drop around each color dot
+                                    Circle()
+                                        .fill(Color(hex: hex).opacity(isColorSelected ? 0.50 : 0.24))
+                                        .frame(width: 26, height: 26)
+                                        .blur(radius: isColorSelected ? 8 : 6)
+
+                                    Circle()
+                                        .fill(Color(hex: hex))
+                                        .frame(width: isColorSelected ? 22 : 19, height: isColorSelected ? 22 : 19)
+                                        .overlay(
+                                            Circle()
+                                                .strokeBorder(
+                                                    isColorSelected ? Color.white : Color.white.opacity(0.32),
+                                                    lineWidth: isColorSelected ? 2.2 : 0.9
+                                                )
+                                        )
+                                }
+                                .frame(width: 30, height: 46)
+                                .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .frame(height: 46)
+                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                }
+
+                // Compact live width pill (tap for exact ±0.1 width + auto-return + finger toggle)
+                if commandBus.currentToolSupportsWidth {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.16))
+                        .frame(width: 1, height: 22)
+                        .padding(.horizontal, 4)
+                        .frame(height: 46)
+
+                    Button {
+                        popoverToolKind = commandBus.activeToolKind
+                    } label: {
+                        Text(String(format: "%.1f", commandBus.currentToolWidth))
+                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(Color.primary)
+                            .padding(.horizontal, 8)
+                            .frame(height: 32)
+                            .background(
+                                Capsule().fill(Color.white.opacity(0.10))
+                            )
+                            .frame(height: 46)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Grosor preciso (±0.1)")
+                }
+
+                // Palette editor shortcut
                 Button {
-                    popoverToolKind = commandBus.activeToolKind
+                    commandBus.openPaletteEditor(for: nil)
                 } label: {
-                    Text(String(format: "%.1f", commandBus.currentToolWidth))
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Color.primary)
-                        .padding(.horizontal, 8)
-                        .frame(height: 36)
-                        .background(
-                            Capsule().fill(Color.white.opacity(0.09))
-                        )
-                        .contentShape(Capsule())
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.primary.opacity(0.88))
+                        .frame(width: 36, height: 46)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help("Grosor preciso (±0.1)")
+                .help("Personalizar herramientas y colores")
             }
-
-            // Palette editor shortcut
-            Button {
-                commandBus.openPaletteEditor(for: nil)
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(Color.primary.opacity(0.85))
-                    .frame(width: 36, height: 42)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Personalizar herramientas y colores")
+            .padding(.horizontal, 12)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 46)
+        .frame(height: 46, alignment: .bottom)
         .background(Color.black.opacity(0.001))
         .onTapGesture {}
-        .liquidGlassCapsule()
         .animation(.spring(response: 0.24, dampingFraction: 0.85), value: commandBus.activeToolKind)
+        .animation(.easeOut(duration: 0.22), value: commandBus.currentToolColorHex)
+    }
+
+    /// True iPadOS 26 Liquid Glass capsule that subtly refracts the active tool's color and swatch palette into its crystal rim.
+    private var liquidGlassBackdrop: some View {
+        let isInking = activeSlot?.kind.isInking == true
+        let tintColor: Color? = isInking ? activeAccentColor.opacity(0.12) : nil
+
+        return ZStack {
+            // Subtle internal chromatic wash clipped inside the glass capsule
+            if isInking {
+                LinearGradient(
+                    colors: swatchRimColors.map { $0.opacity(0.22) },
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .blur(radius: 14)
+                .clipShape(Capsule())
+            }
+
+            // Native iPadOS 26 optical Liquid Glass layer
+            Capsule()
+                .fill(Color.clear)
+                .liquidGlassCapsule(tint: tintColor)
+
+            // Chromatic beveled crystal rim reflecting active pen & color swatches along the edges
+            Capsule()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: swatchRimColors,
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ),
+                    lineWidth: 1.15
+                )
+                .blendMode(.plusLighter)
+
+            // Crisp top specular glass highlight
+            Capsule()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.32), Color.clear, Color.white.opacity(0.12)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.8
+                )
+        }
+        .frame(height: 46)
     }
 
     private func isSlotActive(_ slot: DockToolSlot) -> Bool {
@@ -150,7 +255,6 @@ struct StaticAppleToolBar: View {
         }
 
         if commandBus.activeToolKind == slot.kind {
-            // Tapping an already-selected tool opens its contextual attributes popover (exact width, colors, or eraser mode)
             if slot.kind.isInking || slot.kind == .eraser {
                 popoverToolKind = slot.kind
             }

@@ -26,7 +26,31 @@ final class JustACanvasView: PKCanvasView {
         if !(tool is PKLassoTool) {
             return false
         }
+        let name = NSStringFromSelector(action).lowercased()
+        if name.contains("insertspace") || name.contains("spaceabove") {
+            return false
+        }
         return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .context || builder.system == .main else { return }
+        builder.replaceChildren(ofMenu: .standardEdit) { elements in
+            elements.filter { element in
+                let title = element.title.lowercased()
+                if title.contains("insert space") || title.contains("insertar espacio") {
+                    return false
+                }
+                if let cmd = element as? UICommand {
+                    let sel = NSStringFromSelector(cmd.action).lowercased()
+                    if sel.contains("insertspace") || sel.contains("spaceabove") {
+                        return false
+                    }
+                }
+                return true
+            }
+        }
     }
 
     override func didAddSubview(_ subview: UIView) {

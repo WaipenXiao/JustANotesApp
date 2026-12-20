@@ -45,7 +45,7 @@ struct RootWorkspaceView: View {
 
             // 2. Top Chrome Tabs (Row 1) + Static Liquid Glass Controls & Apple-Style Tool Bar (Row 2)
             // Both rows shift cleanly to the right whenever the floating left sidebar opens!
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 12) {
                 if !store.openTabIDs.isEmpty {
                     TabBarView(store: store)
                 }
@@ -295,9 +295,7 @@ struct RootWorkspaceView: View {
                 .liquidGlassCapsule()
                 }
 
-                Spacer(minLength: 8)
-
-                // Center-Right Static Apple-Style Liquid Glass Tool Bar (NEVER moves or minimizes!)
+                // Immediately after the left document-actions capsule (keeps right side clear for right-handed writers!)
                 if let activeNotebook = store.activeNotebook {
                     ViewThatFits(in: .horizontal) {
                         StaticAppleToolBar(
@@ -310,11 +308,15 @@ struct RootWorkspaceView: View {
                                 commandBus: commandBus,
                                 isDarkPaper: activeNotebook.paperConfig.isDarkBackground
                             )
+                            .padding(.top, 12)
                         }
+                        .padding(.top, -12)
                     }
                 }
+
+                Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
