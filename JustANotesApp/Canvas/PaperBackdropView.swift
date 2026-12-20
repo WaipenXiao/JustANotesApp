@@ -1,10 +1,11 @@
 import UIKit
 
-/// GPU-composited vector paper & ruled lines container embedded directly inside PKCanvasView's
-/// zooming content view (`PKTiledView`) at index 0.
-/// - 0ms delay during pinch-to-zoom & pan (scaled by the exact same GPU transform as PencilKit ink!)
+/// GPU-composited vector paper & ruled lines view placed inside `documentStageView` strictly behind
+/// the transparent `PKCanvasView`.
+/// - 100% guaranteed visible on iPadOS 26 (no reliance on private PKCanvasView subviews)
+/// - 0ms GPU-synchronized transform via `CATransaction.setDisableActions(true)`
 /// - Clean flat sheets (zero border, zero shadow — matching Freenotes minimalist aesthetic)
-/// - Crisp vector CAShapeLayer ruled lines (minimal GPU memory even on long notebooks)
+/// - Crisp vector CAShapeLayer ruled lines whose `contentsScale` sharpens automatically after zoom
 final class DocumentPaperView: UIView {
     private var paperConfig: PaperConfig
     private var pageRects: [CGRect] = []
@@ -33,6 +34,15 @@ final class DocumentPaperView: UIView {
         rebuildSheets()
     }
 
+    func updateLineCrispness(forZoom zoomScale: CGFloat) {
+        let targetScale = UIScreen.main.scale * max(1.0, min(4.0, zoomScale))
+        for layer in lineLayers {
+            if abs(layer.contentsScale - targetScale) > 0.25 {
+                layer.contentsScale = targetScale
+            }
+        }
+    }
+
     private func rebuildSheets() {
         for v in sheetViews { v.removeFromSuperview() }
         for l in pageLabels { l.removeFromSuperview() }
@@ -43,7 +53,6 @@ final class DocumentPaperView: UIView {
         let isPaginated = paperConfig.layoutMode == .paginated
 
         for (index, rect) in pageRects.enumerated() {
-            // Flat clean sheet — NO border, NO shadow, NO rounded corners (pure flat OLED like Freenotes)
             let sheet = UIView(frame: rect)
             sheet.backgroundColor = paperConfig.backgroundUIColor
             sheet.isOpaque = true
@@ -61,7 +70,7 @@ final class DocumentPaperView: UIView {
                     alpha: CGFloat(paperConfig.ruledLines.opacity)
                 ).cgColor
                 shapeLayer.lineWidth = 0.75
-                shapeLayer.contentsScale = UIScreen.main.scale
+                shapeLayer.contentsScale = UIScreen.main.scale * 2.0
 
                 let path = UIBezierPath()
                 let spacing = max(12, paperConfig.ruledLines.spacing)

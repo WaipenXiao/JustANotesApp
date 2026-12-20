@@ -283,16 +283,7 @@ struct RootWorkspaceView: View {
                         .popover(isPresented: $showingPaperSettings) {
                             PaperSettingsPopover(notebook: activeNotebook, store: store)
                         }
-                    }
-                    .padding(.horizontal, 6)
-                    .liquidGlassCapsule()
-                }
 
-                Spacer(minLength: 8)
-
-                // Trailing cluster: Add Page (if paginated), Apple ToolPicker toggle, Export PDF
-                if let activeNotebook = store.activeNotebook {
-                    HStack(spacing: 2) {
                         if activeNotebook.paperConfig.layoutMode == .paginated {
                             Button {
                                 commandBus.addPage()
@@ -305,22 +296,6 @@ struct RootWorkspaceView: View {
                             .buttonStyle(.plain)
                             .help("Añadir página")
                         }
-
-                        Button {
-                            commandBus.isToolPickerVisible.toggle()
-                            if commandBus.isToolPickerVisible {
-                                commandBus.restorePencilResponder()
-                            }
-                        } label: {
-                            Image(systemName: commandBus.isToolPickerVisible
-                                  ? "pencil.tip.crop.circle.fill"
-                                  : "pencil.tip.crop.circle")
-                                .font(.system(size: 18, weight: .medium))
-                                .frame(width: 44, height: 42)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Mostrar u ocultar la paleta de Apple Pencil")
 
                         Button {
                             exportPDF(for: activeNotebook)
@@ -336,6 +311,8 @@ struct RootWorkspaceView: View {
                     .padding(.horizontal, 6)
                     .liquidGlassCapsule()
                 }
+
+                Spacer(minLength: 8)
             }
         }
     }
