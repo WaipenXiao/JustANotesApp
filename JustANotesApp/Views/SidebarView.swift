@@ -452,7 +452,7 @@ private struct NotebookSidebarRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(notebook.title)
                     .font(.subheadline.weight(isActive ? .semibold : .regular))
-                    .foregroundStyle(isActive ? .white : .primary.opacity(0.88))
+                    .foregroundStyle(isActive ? Color.white : Color.primary.opacity(0.88))
                     .lineLimit(1)
 
                 Text("\(notebook.paperConfig.paperSize.displayName) · \(notebook.paperConfig.layoutMode == .infiniteVertical ? "Infinito" : "\(notebook.pages.count) pág.")")

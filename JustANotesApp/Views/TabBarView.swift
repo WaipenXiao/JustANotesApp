@@ -54,7 +54,7 @@ private struct TabChip: View {
 
             Text(notebook.title)
                 .font(.system(size: 12.5, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? .white : .secondary)
+                .foregroundStyle(isActive ? Color.white : Color.secondary)
                 .lineLimit(1)
                 .frame(maxWidth: 165, alignment: .leading)
 

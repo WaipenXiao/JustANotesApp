@@ -167,7 +167,7 @@ struct RootWorkspaceView: View {
                         } label: {
                             Image(systemName: "arrow.uturn.backward")
                                 .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(commandBus.canUndo ? .primary : .secondary.opacity(0.4))
+                                .foregroundStyle(commandBus.canUndo ? Color.primary : Color.secondary.opacity(0.4))
                                 .frame(width: 38, height: 38)
                         }
                         .buttonStyle(.plain)
@@ -178,7 +178,7 @@ struct RootWorkspaceView: View {
                         } label: {
                             Image(systemName: "arrow.uturn.forward")
                                 .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(commandBus.canRedo ? .primary : .secondary.opacity(0.4))
+                                .foregroundStyle(commandBus.canRedo ? Color.primary : Color.secondary.opacity(0.4))
                                 .frame(width: 38, height: 38)
                         }
                         .buttonStyle(.plain)
