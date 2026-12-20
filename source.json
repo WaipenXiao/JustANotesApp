@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.3",
-      "versionDate": "2026-12-20T13:50:26Z",
-      "versionDescription": "v2: Native PKCanvasView zoom (Retina crisp), real Apple PKToolPicker & Squeeze arc, native Liquid Glass toolbar with ±0.1 width, distinct desk backdrop, Liquid Glass sidebar & reliable folder drag-drop",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.3/JustANotesApp.ipa",
-      "size": 883273,
+      "version": "1.0.5",
+      "versionDate": "2026-12-20T14:12:00Z",
+      "versionDescription": "Fix SwiftUI ternary Color vs ShapeStyle compile mismatches",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.5/JustANotesApp.ipa",
+      "size": 892699,
       "versions": [
+        {
+          "version": "1.0.5",
+          "buildVersion": "5",
+          "date": "2026-12-20T14:12:00Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.5/JustANotesApp.ipa",
+          "size": 892699,
+          "sha256": "17a6cfd0e71dedb3f75dfe44563f019787656745121ca2adb535940d292ad854",
+          "minOSVersion": "26.0",
+          "localizedDescription": "Fix SwiftUI ternary Color vs ShapeStyle compile mismatches"
+        },
         {
           "version": "1.0.3",
           "buildVersion": "3",
