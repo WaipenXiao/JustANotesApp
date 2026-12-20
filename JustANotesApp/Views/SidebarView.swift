@@ -99,7 +99,7 @@ struct SidebarView: View {
                 Button(action: onCloseSidebar) {
                     Image(systemName: "sidebar.left")
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Color.secondary)
+                        .foregroundStyle(Color.primary)
                         .frame(width: 36, height: 36)
                         .contentShape(Circle())
                 }
@@ -460,15 +460,15 @@ private struct NotebookSidebarRow: View {
 
             Spacer(minLength: 4)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 11)
         .padding(.vertical, 6.5)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(isActive ? Color.white.opacity(0.14) : Color.clear)
         )
-        .padding(.leading, CGFloat(depth) * 16 + 14)
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.leading, CGFloat(depth) * 16)
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture(perform: onTap)
         .draggable("notebook:\(notebook.id.uuidString)") {
             Label(notebook.title, systemImage: "doc.text")

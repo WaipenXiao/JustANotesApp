@@ -10,6 +10,7 @@ private struct LibrarySnapshot: Codable {
     var openTabIDs: [UUID]
     var activeTabID: UUID?
     var expandedFolderIDs: [UUID]
+    var lastCreatedPaperConfig: PaperConfig?
 }
 
 @Observable
@@ -19,6 +20,17 @@ final class LibraryStore {
     var openTabIDs: [UUID] = []
     var activeTabID: UUID?
     var expandedFolderIDs: Set<UUID> = []
+    var lastCreatedPaperConfig: PaperConfig?
+
+    var defaultNewNotebookPaperConfig: PaperConfig {
+        if let saved = lastCreatedPaperConfig {
+            return saved
+        }
+        if let latest = notebooks.max(by: { $0.createdAt < $1.createdAt }) {
+            return latest.paperConfig
+        }
+        return PaperConfig()
+    }
 
     /// Incremented whenever external actions (e.g. photo insertion or paper config update) need canvas refresh.
     var canvasRevision: Int = 0
@@ -97,6 +109,7 @@ final class LibraryStore {
             self.activeTabID = self.openTabIDs.first
         }
         self.expandedFolderIDs = Set(snapshot.expandedFolderIDs)
+        self.lastCreatedPaperConfig = snapshot.lastCreatedPaperConfig
     }
 
     func scheduleSave() {
@@ -116,7 +129,8 @@ final class LibraryStore {
             notebooks: notebooks,
             openTabIDs: openTabIDs,
             activeTabID: activeTabID,
-            expandedFolderIDs: Array(expandedFolderIDs)
+            expandedFolderIDs: Array(expandedFolderIDs),
+            lastCreatedPaperConfig: lastCreatedPaperConfig
         )
         if let data = try? encoder.encode(snapshot) {
             try? data.write(to: libraryIndexURL, options: .atomic)
@@ -267,6 +281,7 @@ final class LibraryStore {
         let finalTitle = trimmed.isEmpty ? "Sin título" : trimmed
         let notebook = Notebook(title: finalTitle, folderID: folderID, paperConfig: paperConfig)
         notebooks.append(notebook)
+        lastCreatedPaperConfig = paperConfig
         try? fileManager.createDirectory(at: pagesDirectory(for: notebook.id), withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: assetsDirectory(for: notebook.id), withIntermediateDirectories: true)
         if let folderID {

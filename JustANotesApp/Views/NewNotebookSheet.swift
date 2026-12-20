@@ -8,12 +8,13 @@ struct NewNotebookSheet: View {
 
     @State private var title: String = ""
     @State private var selectedFolderID: UUID?
-    @State private var config = PaperConfig()
+    @State private var config: PaperConfig
 
     init(store: LibraryStore, initialFolderID: UUID?) {
         self.store = store
         self.initialFolderID = initialFolderID
         _selectedFolderID = State(initialValue: initialFolderID)
+        _config = State(initialValue: store.defaultNewNotebookPaperConfig)
     }
 
     var body: some View {

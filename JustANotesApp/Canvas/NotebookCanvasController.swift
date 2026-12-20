@@ -175,7 +175,7 @@ final class CanvasCommandBus {
 /// - Synchronized in the SAME CoreAnimation GPU transaction (`CATransaction.setDisableActions(true)`) via `layer.transform`
 ///   -> 100% guaranteed visible on iPadOS 26 + 0ms delay during pinch/scroll!
 /// - `canvasView` (`PKCanvasView`, `isOpaque = false`, `backgroundColor = .clear`) handles native Retina vector ink + always-on Apple `PKToolPicker`.
-final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PKToolPickerObserver, InteractivePhotoViewDelegate {
+final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PKToolPickerObserver, InteractivePhotoViewDelegate, UIGestureRecognizerDelegate {
     private(set) var notebookID: UUID
     private let store: LibraryStore
     private let commandBus: CanvasCommandBus
@@ -196,12 +196,28 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     private var lastNonEraserTool: PKTool = PKInkingTool(.monoline, color: .white, width: 2.4)
 
     private let snapHaptic = UIImpactFeedbackGenerator(style: .rigid)
-    private var hasFiredCrossHaptic = false
     private var isCurrentlySnappedToWidth = true
     private var hasPerformedInitialFit = false
     private var lastViewportSize: CGSize = .zero
     private var lastSyncedRevision: Int = -1
     private var pendingInfiniteExpansion = false
+
+    // Custom pinch recognizer for deterministic live 100% magnetic detent + strict horizontal lock <= 100%
+    private lazy var customPinchGesture: UIPinchGestureRecognizer = {
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(handleCustomPinch(_:)))
+        pinch.delegate = self
+        pinch.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        return pinch
+    }()
+    private var isHandlingCustomPinch = false
+    private var pinchBaseScale: CGFloat = 1.0
+    private var pinchGestureScaleAnchor: CGFloat = 1.0
+    private var pinchAnchorDocPoint: CGPoint = .zero
+    private var pinchLastValidLocInView: CGPoint = .zero
+    private var pinchLockedInDetent = false
+    private var pinchDetentEntryGestureScale: CGFloat = 1.0
+    private var pinchCanCaptureDetent = true
+    private var pinchPreviousCandidateU: CGFloat = 1.0
 
     private let pageGap: CGFloat = 24
     private let topChromeClearance: CGFloat = 104
@@ -272,6 +288,12 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         // Apple Pencil Pro Hover guarantees First Responder & gestures (Double-Tap & Squeeze) stay alive 100% always!
         let hoverGesture = UIHoverGestureRecognizer(target: self, action: #selector(handlePencilHover(_:)))
         canvasView.addGestureRecognizer(hoverGesture)
+
+        // Replace UIScrollView's built-in pinch with our deterministic pinch handler so we get:
+        // 1) Strict vertical-only locking whenever zoom <= 100% (even mid-pinch)
+        // 2) Live magnetic 100% detent with haptic click & zero-jump smooth breakaway while pinching
+        canvasView.pinchGestureRecognizer?.isEnabled = false
+        canvasView.addGestureRecognizer(customPinchGesture)
 
         // Two-finger double tap snaps back to exact 100% width
         let snapTap = UITapGestureRecognizer(target: self, action: #selector(handleTwoFingerDoubleTap))
@@ -383,6 +405,7 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
     }
 
     func syncInteractionModes() {
+        canvasView.pinchGestureRecognizer?.isEnabled = false
         canvasView.drawOverPhotosMode = commandBus.drawOverPhotosMode
         canvasView.drawingGestureRecognizer.isEnabled = commandBus.drawOverPhotosMode
         canvasView.drawingPolicy = commandBus.allowFingerDrawing ? .anyInput : .pencilOnly
@@ -499,8 +522,9 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         if canvasView.contentInset != desired {
             canvasView.contentInset = desired
         }
+        canvasView.showsHorizontalScrollIndicator = z > fitToWidthZoomScale + 0.005
 
-        if !canvasView.isZooming && !canvasView.isZoomBouncing && z <= fitToWidthZoomScale + 0.005 {
+        if !isHandlingCustomPinch && z <= fitToWidthZoomScale + 0.005 {
             let lockedX = -horizontalInset
             if abs(canvasView.contentOffset.x - lockedX) > 0.5 {
                 canvasView.contentOffset.x = lockedX
@@ -561,62 +585,212 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
         snapToFitWidth(animated: true, triggerHaptic: true, scrollToTop: false)
     }
 
-    // MARK: - UIScrollViewDelegate
+    // MARK: - Custom Live Magnetic Pinch & Strict Horizontal Lock
 
-    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
-        snapHaptic.prepare()
-        hasFiredCrossHaptic = false
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === customPinchGesture || otherGestureRecognizer === customPinchGesture {
+            let other = (gestureRecognizer === customPinchGesture) ? otherGestureRecognizer : gestureRecognizer
+            // Allow recognizing alongside scroll pan so pan doesn't block pinch startup;
+            // once customPinch begins, it cancels pan cleanly for exclusive 0-fight control.
+            return other === canvasView.panGestureRecognizer
+        }
+        return false
     }
 
-    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+    @objc private func handleCustomPinch(_ gesture: UIPinchGestureRecognizer) {
         let fit = fitToWidthZoomScale
-        let relDiff = abs(scrollView.zoomScale - fit) / max(0.001, fit)
+        let minZ = canvasView.minimumZoomScale
+        let maxZ = canvasView.maximumZoomScale
 
-        if relDiff < 0.03 {
-            if !hasFiredCrossHaptic {
-                snapHaptic.impactOccurred(intensity: 0.7)
-                hasFiredCrossHaptic = true
+        switch gesture.state {
+        case .began:
+            isHandlingCustomPinch = true
+            snapHaptic.prepare()
+
+            // Stop ongoing deceleration and cancel active scroll pan so pinch owns zoom+pan exclusively
+            canvasView.setContentOffset(canvasView.contentOffset, animated: false)
+            if canvasView.panGestureRecognizer.state == .began || canvasView.panGestureRecognizer.state == .changed {
+                canvasView.panGestureRecognizer.isEnabled = false
+                canvasView.panGestureRecognizer.isEnabled = true
             }
-            isCurrentlySnappedToWidth = true
-        } else {
-            if relDiff > 0.08 {
-                hasFiredCrossHaptic = false
+
+            let startScale = max(minZ, min(maxZ, canvasView.zoomScale))
+            let startU = startScale / max(0.001, fit)
+
+            pinchBaseScale = startScale
+            pinchGestureScaleAnchor = max(0.01, gesture.scale)
+            pinchPreviousCandidateU = startU
+
+            let loc = gesture.location(in: view)
+            pinchLastValidLocInView = loc
+            let offset = canvasView.contentOffset
+            pinchAnchorDocPoint = CGPoint(
+                x: (loc.x + offset.x) / max(0.001, startScale),
+                y: (loc.y + offset.y) / max(0.001, startScale)
+            )
+
+            if abs(startU - 1.0) <= 0.015 {
+                // Already snapped at 100%: start inside magnetic detent with subtle breakaway resistance
+                pinchLockedInDetent = true
+                pinchDetentEntryGestureScale = max(0.01, gesture.scale)
+                pinchCanCaptureDetent = false
+                isCurrentlySnappedToWidth = true
+            } else {
+                pinchLockedInDetent = false
+                pinchCanCaptureDetent = true
+                isCurrentlySnappedToWidth = false
             }
-            isCurrentlySnappedToWidth = false
+
+        case .changed:
+            guard isHandlingCustomPinch else { return }
+            let gScale = max(0.01, gesture.scale)
+
+            let loc: CGPoint
+            if gesture.numberOfTouches >= 2 {
+                loc = gesture.location(in: view)
+                pinchLastValidLocInView = loc
+            } else {
+                loc = pinchLastValidLocInView
+            }
+
+            // Sweet-spot live magnetic detent at exact 100.0% width:
+            // - Captures cleanly when approaching within ±2.5% OR crossing 100% in a fast pinch frame
+            // - Holds firmly across ±6.5% finger travel so hitting 100% feels crisp & effortless
+            // - Releases continuously from exact 1.000 (0% jump) if user keeps pinching past ±6.5%
+            let enterThreshold: CGFloat = 0.025
+            let breakawayRatio: CGFloat = 0.065
+            let rearmDistance: CGFloat = 0.045
+
+            let effectiveScale: CGFloat
+            if pinchLockedInDetent {
+                let ratioFromLock = gScale / max(0.001, pinchDetentEntryGestureScale)
+                if abs(ratioFromLock - 1.0) >= breakawayRatio {
+                    // Continuous zero-jump breakaway from 100.0%
+                    pinchLockedInDetent = false
+                    pinchCanCaptureDetent = false
+                    pinchBaseScale = fit
+                    pinchGestureScaleAnchor = gScale
+                    pinchPreviousCandidateU = 1.0
+                    isCurrentlySnappedToWidth = false
+                    effectiveScale = fit
+                } else {
+                    effectiveScale = fit
+                    isCurrentlySnappedToWidth = true
+                }
+            } else {
+                let rawScale = pinchBaseScale * (gScale / max(0.001, pinchGestureScaleAnchor))
+                let clampedRaw = max(minZ, min(maxZ, rawScale))
+                if rawScale != clampedRaw {
+                    // Prevent dead slack when reversing direction at min/max zoom bounds
+                    pinchBaseScale = clampedRaw
+                    pinchGestureScaleAnchor = gScale
+                }
+                let candidateU = clampedRaw / max(0.001, fit)
+
+                if !pinchCanCaptureDetent && abs(candidateU - 1.0) >= rearmDistance {
+                    pinchCanCaptureDetent = true
+                }
+
+                let crossedFit = (pinchPreviousCandidateU - 1.0) * (candidateU - 1.0) <= 0
+                if pinchCanCaptureDetent && (abs(candidateU - 1.0) <= enterThreshold || crossedFit) {
+                    // Live magnetic click right into 100.0%
+                    pinchLockedInDetent = true
+                    pinchDetentEntryGestureScale = gScale
+                    pinchCanCaptureDetent = false
+                    isCurrentlySnappedToWidth = true
+                    snapHaptic.impactOccurred(intensity: 0.72)
+                    effectiveScale = fit
+                } else {
+                    effectiveScale = clampedRaw
+                    isCurrentlySnappedToWidth = false
+                }
+                pinchPreviousCandidateU = candidateU
+            }
+
+            // Apply scale, insets, and strictly locked/free contentOffset atomically in the same frame
+            canvasView.zoomScale = effectiveScale
+
+            let scaledW = logicalContentSize.width * effectiveScale
+            let scaledH = logicalContentSize.height * effectiveScale
+            let boundsW = view.bounds.width
+            let boundsH = view.bounds.height
+            let horizontalInset = max(0, (boundsW - scaledW) * 0.5)
+            let topInset = view.safeAreaInsets.top + topChromeClearance
+            let bottomInset: CGFloat = 170
+
+            let desiredInset = UIEdgeInsets(top: topInset, left: horizontalInset, bottom: bottomInset, right: horizontalInset)
+            if canvasView.contentInset != desiredInset {
+                canvasView.contentInset = desiredInset
+            }
+            canvasView.showsHorizontalScrollIndicator = effectiveScale > fit + 0.005
+
+            let targetOffsetX: CGFloat
+            if effectiveScale <= fit + 0.0005 {
+                // Strictly vertical-only (horizontally centered) whenever zoom <= 100%
+                targetOffsetX = -horizontalInset
+                // Keep X doc anchor synced to current finger so crossing above 100% has 0pt jump
+                pinchAnchorDocPoint.x = (loc.x + targetOffsetX) / max(0.001, effectiveScale)
+            } else {
+                let rawOffsetX = pinchAnchorDocPoint.x * effectiveScale - loc.x
+                let maxOffsetX = max(0, scaledW - boundsW)
+                targetOffsetX = max(0, min(maxOffsetX, rawOffsetX))
+            }
+
+            let rawOffsetY = pinchAnchorDocPoint.y * effectiveScale - loc.y
+            let minOffsetY = -topInset
+            let maxOffsetY = max(minOffsetY, scaledH - boundsH + bottomInset)
+            let targetOffsetY = max(minOffsetY, min(maxOffsetY, rawOffsetY))
+
+            canvasView.contentOffset = CGPoint(x: targetOffsetX, y: targetOffsetY)
+            syncGPUStageTransform()
+            refreshCommandBusState()
+
+        case .ended, .cancelled, .failed:
+            guard isHandlingCustomPinch else { return }
+            let finalScale = canvasView.zoomScale
+            let finalOffset = canvasView.contentOffset
+            isHandlingCustomPinch = false
+
+            // Commit final scale so PKCanvasView re-renders razor-sharp Retina vector ink tiles
+            canvasView.setZoomScale(finalScale, animated: false)
+            updateInsetsAndSyncGPUStage()
+            if finalScale <= fit + 0.005 {
+                canvasView.contentOffset = CGPoint(x: -canvasView.contentInset.left, y: finalOffset.y)
+            } else {
+                canvasView.contentOffset = finalOffset
+            }
+            syncGPUStageTransform()
+            canvasView.setNeedsLayout()
+            canvasView.setNeedsDisplay()
+            documentPaperView.updateLineCrispness(forZoom: finalScale)
+            refreshCommandBusState()
+
+        default:
+            break
         }
+    }
 
+    // MARK: - UIScrollViewDelegate
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        guard !isHandlingCustomPinch else { return }
         updateInsetsAndSyncGPUStage()
         refreshCommandBusState()
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-        let fit = fitToWidthZoomScale
-        let relDiff = abs(scale - fit) / max(0.001, fit)
-        // Generous ±8% magnetic snap window: release anywhere near 100% and smoothly lock right to 100.0%
-        if relDiff <= 0.08 {
-            scrollView.setZoomScale(fit, animated: true)
-            isCurrentlySnappedToWidth = true
-            if !hasFiredCrossHaptic {
-                snapHaptic.impactOccurred(intensity: 0.7)
-            }
-        } else {
-            isCurrentlySnappedToWidth = false
-        }
+        guard !isHandlingCustomPinch else { return }
         updateInsetsAndSyncGPUStage()
-        // Smoothly center horizontally once pinch finishes if at or below 100% width
-        if scrollView.zoomScale <= fit + 0.005 {
-            let lockedX = -scrollView.contentInset.left
-            if abs(scrollView.contentOffset.x - lockedX) > 0.5 {
-                scrollView.setContentOffset(CGPoint(x: lockedX, y: scrollView.contentOffset.y), animated: true)
-            }
-        }
+        canvasView.setNeedsLayout()
+        canvasView.setNeedsDisplay()
         documentPaperView.updateLineCrispness(forZoom: scrollView.zoomScale)
         refreshCommandBusState()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        // Strictly lock horizontal axis ONLY while scrolling (NEVER mid-pinch so zooming never jumps!)
-        if !scrollView.isZooming && !scrollView.isZoomBouncing && scrollView.zoomScale <= fitToWidthZoomScale + 0.005 {
+        guard !isHandlingCustomPinch else { return }
+        // Strictly lock horizontal axis whenever zoom <= 100%
+        if scrollView.zoomScale <= fitToWidthZoomScale + 0.005 {
             let lockedX = -scrollView.contentInset.left
             if abs(scrollView.contentOffset.x - lockedX) > 0.5 {
                 scrollView.contentOffset.x = lockedX
@@ -919,10 +1093,12 @@ final class NotebookCanvasController: UIViewController, PKCanvasViewDelegate, PK
 
     func photoViewDidBeginInteractiveGesture(_ view: InteractivePhotoView) {
         canvasView.panGestureRecognizer.isEnabled = false
+        customPinchGesture.isEnabled = false
     }
 
     func photoViewDidEndInteractiveGesture(_ view: InteractivePhotoView) {
         canvasView.panGestureRecognizer.isEnabled = true
+        customPinchGesture.isEnabled = true
     }
 
     func photoViewDidChangeLogicalFrame(_ view: InteractivePhotoView, newLogicalFrame: CGRect, committed: Bool) {
