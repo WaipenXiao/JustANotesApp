@@ -16,12 +16,22 @@
       "iconURL": "https://raw.githubusercontent.com/WaipenXiao/JustANotesApp/main/assets/icon.png",
       "tintColor": "#0A84FF",
       "category": "productivity",
-      "version": "1.0.7",
-      "versionDate": "2026-12-20T16:01:15Z",
-      "versionDescription": "v5: Guaranteed visible paper via GPU-synced sibling documentStageView (0ms CATransaction transform), persist auto-return eraser default ON, always-on Apple PKToolPicker, move Share PDF into center pill and remove top-right capsule",
-      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.7/JustANotesApp.ipa",
-      "size": 893037,
+      "version": "1.0.8",
+      "versionDate": "2026-12-20T16:16:26Z",
+      "versionDescription": "v6: Kill Select All/Insert Space menu completely, remove sidebar title, block sidebar touch bleed, dead-center top capsule, match share icon size, remove tab bar plus button, fix 100% magnetic zoom jump, avoid PKToolPicker bottom-left overlap, and add AGENTS.md",
+      "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.8/JustANotesApp.ipa",
+      "size": 897244,
       "versions": [
+        {
+          "version": "1.0.8",
+          "buildVersion": "8",
+          "date": "2026-12-20T16:16:26Z",
+          "downloadURL": "https://github.com/WaipenXiao/JustANotesApp/releases/download/v1.0.8/JustANotesApp.ipa",
+          "size": 897244,
+          "sha256": "290d945491d9ecd7a37d6d0d19c5292fd4859702eec80fe04bf436ca18e0bfb2",
+          "minOSVersion": "26.0",
+          "localizedDescription": "v6: Kill Select All/Insert Space menu completely, remove sidebar title, block sidebar touch bleed, dead-center top capsule, match share icon size, remove tab bar plus button, fix 100% magnetic zoom jump, avoid PKToolPicker bottom-left overlap, and add AGENTS.md"
+        },
         {
           "version": "1.0.7",
           "buildVersion": "7",
