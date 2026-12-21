@@ -40,11 +40,11 @@ struct SidebarView: View {
             guard depth < 24 else { return }
             let folders = store.childFolders(of: parentID)
             for folder in folders {
-                let subCount = store.childFolders(of: folder.id).count + store.notebooks(in: folder.id).count
+                let notebookCount = store.totalNotebookCount(in: folder.id)
                 result.append(SidebarVisibleRow(
                     id: "folder-\(folder.id.uuidString)",
                     depth: depth,
-                    kind: .folder(folder, childCount: subCount)
+                    kind: .folder(folder, childCount: notebookCount)
                 ))
                 if store.isExpanded(folder.id) {
                     appendChildren(of: folder.id, depth: depth + 1)
@@ -67,8 +67,22 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Clean minimal floating header (no app title — pure icon actions)
+            // Clean minimal floating header: collapse on left, add folder & add notebook on right
             HStack(spacing: 8) {
+                Button(action: onCloseSidebar) {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .contentShape(.hoverEffect, Circle())
+                .hoverEffect(.highlight)
+                .help("Ocultar panel")
+
+                Spacer(minLength: 4)
+
                 Button {
                     folderToCreateParentID = nil
                     showingCreateFolder = true
@@ -80,10 +94,12 @@ struct SidebarView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .contentShape(.hoverEffect, Circle())
+                .hoverEffect(.highlight)
                 .help("Nueva carpeta")
 
                 Button {
-                    onRequestNewNotebook(nil)
+                    onRequestNewNotebook(store.selectedFolderID)
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 16, weight: .semibold))
@@ -92,19 +108,9 @@ struct SidebarView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .contentShape(.hoverEffect, Circle())
+                .hoverEffect(.highlight)
                 .help("Nuevo cuaderno")
-
-                Spacer(minLength: 4)
-
-                Button(action: onCloseSidebar) {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Color.primary)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Ocultar panel")
             }
             .padding(.horizontal, 12)
             .padding(.top, 12)
@@ -134,7 +140,14 @@ struct SidebarView: View {
                     .padding(.horizontal, 12)
                     .padding(.top, 10)
                     .padding(.bottom, 4)
-                    .contentShape(Rectangle())
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .hoverEffect(.highlight)
+                    .onTapGesture {
+                        withAnimation(.snappy(duration: 0.16)) {
+                            store.selectedFolderID = nil
+                        }
+                    }
                     .dropDestination(for: String.self) { items, _ in
                         handleDrop(payloads: items, targetFolderID: nil)
                     } isTargeted: { targeted in
@@ -151,7 +164,20 @@ struct SidebarView: View {
                                 depth: row.depth,
                                 childCount: childCount,
                                 isExpanded: store.isExpanded(folder.id),
-                                onToggleExpand: {
+                                isSelected: store.selectedFolderID == folder.id,
+                                onSelectAndToggle: {
+                                    withAnimation(.snappy(duration: 0.20)) {
+                                        if store.selectedFolderID == folder.id {
+                                            store.toggleExpanded(folder.id)
+                                        } else {
+                                            store.selectedFolderID = folder.id
+                                            if !store.isExpanded(folder.id) {
+                                                store.toggleExpanded(folder.id)
+                                            }
+                                        }
+                                    }
+                                },
+                                onToggleExpandOnly: {
                                     withAnimation(.snappy(duration: 0.20)) {
                                         store.toggleExpanded(folder.id)
                                     }
@@ -206,6 +232,11 @@ struct SidebarView: View {
                             }
                         )
                         .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.snappy(duration: 0.16)) {
+                                store.selectedFolderID = nil
+                            }
+                        }
                         .dropDestination(for: String.self) { items, _ in
                             handleDrop(payloads: items, targetFolderID: nil)
                         } isTargeted: { targeted in
@@ -224,7 +255,6 @@ struct SidebarView: View {
         .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .onTapGesture {}
         .liquidGlassCard(cornerRadius: 28)
-        .shadow(color: .black.opacity(0.45), radius: 24, x: 6, y: 10)
         .sheet(isPresented: $showingCreateFolder) {
             FolderEditorSheet(
                 mode: .create(parentID: folderToCreateParentID),
@@ -329,7 +359,9 @@ private struct FolderSidebarRow: View {
     let depth: Int
     let childCount: Int
     let isExpanded: Bool
-    let onToggleExpand: () -> Void
+    let isSelected: Bool
+    let onSelectAndToggle: () -> Void
+    let onToggleExpandOnly: () -> Void
     let onDropPayload: ([String]) -> Bool
     let onNewNotebookHere: () -> Void
     let onNewSubfolder: () -> Void
@@ -340,19 +372,25 @@ private struct FolderSidebarRow: View {
     @State private var isDropTargeted = false
 
     var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.secondary)
-                .frame(width: 12)
+        HStack(spacing: 6) {
+            Button(action: onToggleExpandOnly) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 24)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .contentShape(.hoverEffect, Circle())
+            .hoverEffect(.highlight)
 
             Image(systemName: isExpanded ? "folder.fill" : "folder")
-                .foregroundStyle(folder.color)
+                .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.85))
                 .font(.system(size: 15, weight: .medium))
 
             Text(folder.name)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.primary)
+                .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .lineLimit(1)
 
             Spacer(minLength: 4)
@@ -360,36 +398,38 @@ private struct FolderSidebarRow: View {
             if isDropTargeted {
                 Text("Guardar")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(folder.color)
+                    .foregroundStyle(Color.primary)
             } else if childCount > 0 {
                 Text("\(childCount)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
+        .padding(.leading, 5)
+        .padding(.trailing, 11)
+        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(folder.color.opacity(isDropTargeted ? 0.28 : 0.11))
+                .fill(isDropTargeted ? Color.white.opacity(0.22) : (isSelected ? Color.white.opacity(0.14) : Color.clear))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(
-                    isDropTargeted ? folder.color.opacity(0.85) : folder.color.opacity(0.18),
-                    lineWidth: isDropTargeted ? 1.5 : 0.6
+                    isDropTargeted ? Color.white.opacity(0.60) : (isSelected ? Color.white.opacity(0.22) : Color.clear),
+                    lineWidth: isDropTargeted ? 1.4 : 0.7
                 )
         )
-        .padding(.leading, CGFloat(depth) * 16)
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .onTapGesture(perform: onToggleExpand)
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .hoverEffect(.highlight)
+        .onTapGesture(perform: onSelectAndToggle)
         .draggable("folder:\(folder.id.uuidString)") {
             Label(folder.name, systemImage: "folder.fill")
-                .foregroundStyle(folder.color)
+                .foregroundStyle(Color.primary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .liquidGlassCapsule(tint: folder.color.opacity(0.20))
+                .liquidGlassCapsule()
         }
         .dropDestination(for: String.self) { items, _ in
             onDropPayload(items)
@@ -410,7 +450,7 @@ private struct FolderSidebarRow: View {
             Divider()
 
             Button(action: onEdit) {
-                Label("Renombrar y color", systemImage: "paintbrush")
+                Label("Renombrar", systemImage: "pencil")
             }
 
             Button(action: onMove) {
@@ -423,6 +463,7 @@ private struct FolderSidebarRow: View {
                 Label("Eliminar carpeta", systemImage: "trash")
             }
         }
+        .padding(.leading, CGFloat(depth) * 16)
     }
 }
 
@@ -467,8 +508,9 @@ private struct NotebookSidebarRow: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(isActive ? Color.white.opacity(0.14) : Color.clear)
         )
-        .padding(.leading, CGFloat(depth) * 16)
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .hoverEffect(.highlight)
         .onTapGesture(perform: onTap)
         .draggable("notebook:\(notebook.id.uuidString)") {
             Label(notebook.title, systemImage: "doc.text")
@@ -493,5 +535,6 @@ private struct NotebookSidebarRow: View {
                 Label("Eliminar cuaderno", systemImage: "trash")
             }
         }
+        .padding(.leading, CGFloat(depth) * 16)
     }
 }

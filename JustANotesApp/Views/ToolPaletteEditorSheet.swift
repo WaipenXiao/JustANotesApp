@@ -73,6 +73,8 @@ struct ToolPaletteEditorSheet: View {
                                     .frame(width: 62)
                                 }
                                 .buttonStyle(.plain)
+                                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .hoverEffect(.highlight)
                             }
                         }
                         .padding(.vertical, 6)
@@ -385,6 +387,8 @@ private struct DockToolSlotEditorView: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .hoverEffect(.highlight)
                             }
 
                             if draft.favoriteColors.count < 8 {
@@ -412,6 +416,8 @@ private struct DockToolSlotEditorView: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .hoverEffect(.highlight)
                             }
                         }
                         .padding(.vertical, 6)
@@ -456,6 +462,8 @@ private struct DockToolSlotEditorView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .hoverEffect(.highlight)
                         }
                     }
                     .padding(.vertical, 4)

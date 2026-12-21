@@ -39,6 +39,8 @@ struct PaperSettingsPopover: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .hoverEffect(.highlight)
                             }
                         }
                         .padding(.vertical, 2)

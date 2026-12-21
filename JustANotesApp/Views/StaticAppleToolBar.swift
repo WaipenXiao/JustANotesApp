@@ -37,6 +37,8 @@ struct StaticAppleToolBar: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .hoverEffect(.highlight)
                     .popover(isPresented: Binding(
                         get: { popoverToolKind == slot.kind },
                         set: { if !$0 { popoverToolKind = nil } }
@@ -82,6 +84,8 @@ struct StaticAppleToolBar: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .contentShape(.hoverEffect, Circle())
+                        .hoverEffect(.highlight)
                     }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.95)))
@@ -107,6 +111,8 @@ struct StaticAppleToolBar: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .contentShape(.hoverEffect, Capsule())
+                .hoverEffect(.highlight)
                 .help("Grosor preciso (±0.1)")
             }
 
@@ -121,6 +127,8 @@ struct StaticAppleToolBar: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .contentShape(.hoverEffect, Circle())
+            .hoverEffect(.highlight)
             .help("Personalizar herramientas y colores")
         }
         .padding(.horizontal, 12)

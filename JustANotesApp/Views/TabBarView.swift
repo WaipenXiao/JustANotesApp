@@ -52,15 +52,19 @@ private struct TabChip: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(Color.secondary)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 18, height: 18)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .contentShape(.hoverEffect, Circle())
+            .hoverEffect(.highlight)
         }
         .padding(.leading, 10)
         .padding(.trailing, 5)
         .padding(.vertical, 4.5)
         .contentShape(Capsule())
+        .contentShape(.hoverEffect, Capsule())
+        .hoverEffect(.highlight)
         .onTapGesture(perform: onSelect)
         .liquidGlassCapsule(
             interactive: true,

@@ -21,7 +21,7 @@ final class InteractivePhotoView: UIView {
     private let borderLayer = CAShapeLayer()
     private var cornerHandles: [UIView] = []
     private let actionBar = UIStackView()
-    private let actionBarBackground = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
+    private let actionBarBackground = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
 
     private var sourceImage: UIImage?
     private var panStartLogicalFrame: CGRect = .zero
@@ -105,8 +105,6 @@ final class InteractivePhotoView: UIView {
     private func setupActionBar() {
         actionBarBackground.layer.cornerRadius = 15
         actionBarBackground.clipsToBounds = true
-        actionBarBackground.layer.borderWidth = 0.5
-        actionBarBackground.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
         addSubview(actionBarBackground)
 
         actionBar.axis = .horizontal
@@ -139,6 +137,7 @@ final class InteractivePhotoView: UIView {
         btn.addTarget(self, action: action, for: .touchUpInside)
         btn.widthAnchor.constraint(equalToConstant: 28).isActive = true
         btn.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        btn.hoverStyle = UIHoverStyle(effect: .highlight, shape: .capsule)
         return btn
     }
 

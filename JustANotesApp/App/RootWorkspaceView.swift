@@ -2,13 +2,17 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
+private struct NewNotebookRequest: Identifiable {
+    let id = UUID()
+    let folderID: UUID?
+}
+
 struct RootWorkspaceView: View {
     @State private var store = LibraryStore()
     @State private var commandBus = CanvasCommandBus()
 
     @State private var isSidebarPresented: Bool = false
-    @State private var showingNewNotebookSheet = false
-    @State private var newNotebookInitialFolderID: UUID?
+    @State private var newNotebookRequest: NewNotebookRequest?
     @State private var showingCamera = false
     @State private var showingPhotoPicker = false
     @State private var selectedPhotoItem: PhotosPickerItem?
@@ -43,14 +47,39 @@ struct RootWorkspaceView: View {
                 }
             }
 
-            // 2. Top Chrome Tabs (Row 1) + Static Liquid Glass Controls & Apple-Style Tool Bar (Row 2)
+            // 2. Top Row 1: Standalone Top-Left Liquid Glass Sidebar Button (when closed) + Open Tabs
+            //    Top Row 2: Static Liquid Glass Document Controls & Apple-Style Tool Bar
             // Both rows shift cleanly to the right whenever the floating left sidebar opens!
-            VStack(alignment: .leading, spacing: 12) {
-                if !store.openTabIDs.isEmpty {
-                    TabBarView(store: store)
+            VStack(alignment: .leading, spacing: 10) {
+                if !isSidebarPresented || !store.openTabIDs.isEmpty {
+                    GlassEffectContainer(spacing: 8) {
+                        HStack(alignment: .center, spacing: 8) {
+                            if !isSidebarPresented {
+                                Button {
+                                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                                        isSidebarPresented = true
+                                    }
+                                } label: {
+                                    Image(systemName: "sidebar.left")
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(Color.primary)
+                                        .frame(width: 22, height: 22)
+                                }
+                                .buttonStyle(.glass)
+                                .buttonBorderShape(.circle)
+                                .help("Mostrar carpetas")
+                            }
+
+                            if !store.openTabIDs.isEmpty {
+                                TabBarView(store: store)
+                            }
+                        }
+                    }
                 }
 
-                floatingTopBar
+                if store.activeNotebook != nil {
+                    floatingTopBar
+                }
 
                 if let activeNotebook = store.activeNotebook {
                     HStack {
@@ -76,8 +105,7 @@ struct RootWorkspaceView: View {
                         commandBus.restorePencilResponder()
                     },
                     onRequestNewNotebook: { folderID in
-                        newNotebookInitialFolderID = folderID
-                        showingNewNotebookSheet = true
+                        newNotebookRequest = NewNotebookRequest(folderID: folderID)
                     },
                     onRequestExportPDF: { notebook in
                         exportPDF(for: notebook)
@@ -96,10 +124,10 @@ struct RootWorkspaceView: View {
                     .zIndex(40)
             }
         }
-        .sheet(isPresented: $showingNewNotebookSheet, onDismiss: {
+        .sheet(item: $newNotebookRequest, onDismiss: {
             commandBus.restorePencilResponder()
-        }) {
-            NewNotebookSheet(store: store, initialFolderID: newNotebookInitialFolderID)
+        }) { request in
+            NewNotebookSheet(store: store, initialFolderID: request.folderID)
         }
         .sheet(isPresented: $showingCamera, onDismiss: {
             commandBus.restorePencilResponder()
@@ -160,26 +188,9 @@ struct RootWorkspaceView: View {
     private var floatingTopBar: some View {
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
-                // Leading capsule right under the open tabs: Sidebar toggle + Undo/Redo + Photos + Paper + Export
-                if !isSidebarPresented || store.activeNotebook != nil {
+                // Leading capsule right under the open tabs: Undo/Redo + Photos + Paper + Export
+                if let activeNotebook = store.activeNotebook {
                     HStack(spacing: 2) {
-                    if !isSidebarPresented {
-                        Button {
-                            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-                                isSidebarPresented = true
-                            }
-                        } label: {
-                            Image(systemName: "sidebar.left")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Color.primary)
-                                .frame(width: 40, height: 42)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Mostrar carpetas")
-                    }
-
-                    if let activeNotebook = store.activeNotebook {
                         Button {
                             commandBus.undo()
                         } label: {
@@ -187,9 +198,11 @@ struct RootWorkspaceView: View {
                                 .font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(commandBus.canUndo ? Color.primary : Color.secondary.opacity(0.4))
                                 .frame(width: 38, height: 42)
-                                .contentShape(Rectangle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .contentShape(.hoverEffect, Circle())
+                        .hoverEffect(.highlight)
                         .disabled(!commandBus.canUndo)
 
                         Button {
@@ -199,9 +212,11 @@ struct RootWorkspaceView: View {
                                 .font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(commandBus.canRedo ? Color.primary : Color.secondary.opacity(0.4))
                                 .frame(width: 38, height: 42)
-                                .contentShape(Rectangle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .contentShape(.hoverEffect, Circle())
+                        .hoverEffect(.highlight)
                         .disabled(!commandBus.canRedo)
 
                         Rectangle()
@@ -231,9 +246,11 @@ struct RootWorkspaceView: View {
                             Image(systemName: "photo.badge.plus")
                                 .font(.system(size: 15, weight: .medium))
                                 .frame(width: 38, height: 42)
-                                .contentShape(Rectangle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .contentShape(.hoverEffect, Circle())
+                        .hoverEffect(.highlight)
 
                         Button {
                             commandBus.drawOverPhotosMode.toggle()
@@ -243,9 +260,11 @@ struct RootWorkspaceView: View {
                                 .font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(commandBus.drawOverPhotosMode ? Color.primary : Color.orange)
                                 .frame(width: 38, height: 42)
-                                .contentShape(Rectangle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .contentShape(.hoverEffect, Circle())
+                        .hoverEffect(.highlight)
                         .help(commandBus.drawOverPhotosMode
                               ? "Modo lápiz: dibuja encima de las fotos"
                               : "Modo seleccionar fotos: toca una foto para moverla, escalarla, recortarla o duplicarla")
@@ -256,9 +275,11 @@ struct RootWorkspaceView: View {
                             Image(systemName: "doc.plaintext")
                                 .font(.system(size: 15, weight: .medium))
                                 .frame(width: 38, height: 42)
-                                .contentShape(Rectangle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .contentShape(.hoverEffect, Circle())
+                        .hoverEffect(.highlight)
                         .popover(isPresented: $showingPaperSettings) {
                             PaperSettingsPopover(notebook: activeNotebook, store: store)
                         }
@@ -270,9 +291,11 @@ struct RootWorkspaceView: View {
                                 Image(systemName: "doc.badge.plus")
                                     .font(.system(size: 15, weight: .medium))
                                     .frame(width: 38, height: 42)
-                                    .contentShape(Rectangle())
+                                    .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
+                            .contentShape(.hoverEffect, Circle())
+                            .hoverEffect(.highlight)
                             .help("Añadir página")
                         }
 
@@ -283,17 +306,18 @@ struct RootWorkspaceView: View {
                                 .font(.system(size: 14, weight: .medium))
                                 .offset(y: -0.5)
                                 .frame(width: 38, height: 42)
-                                .contentShape(Rectangle())
+                                .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .contentShape(.hoverEffect, Circle())
+                        .hoverEffect(.highlight)
                         .help("Exportar PDF")
                     }
-                }
-                .padding(.horizontal, 6)
-                .frame(height: 46)
-                .background(Color.black.opacity(0.001))
-                .onTapGesture {}
-                .liquidGlassCapsule()
+                    .padding(.horizontal, 6)
+                    .frame(height: 46)
+                    .background(Color.black.opacity(0.001))
+                    .onTapGesture {}
+                    .liquidGlassCapsule()
                 }
 
                 // Immediately after the left document-actions capsule (keeps right side clear for right-handed writers!)
@@ -332,12 +356,9 @@ struct RootWorkspaceView: View {
                         Label("Editando fotos · volver al lápiz", systemImage: "hand.point.up.left.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Color.orange)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .contentShape(Capsule())
-                            .liquidGlassCapsule(interactive: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
                 }
 
                 if notebook.paperConfig.layoutMode == .paginated && commandBus.totalPages > 1 {
@@ -359,12 +380,9 @@ struct RootWorkspaceView: View {
                             Text("\(commandBus.zoomPercentage)%")
                                 .font(.caption.monospacedDigit().weight(.semibold))
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .contentShape(Capsule())
-                        .liquidGlassCapsule(interactive: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
                     .help("Encajar al 100% del ancho de pantalla")
                 }
             }
@@ -385,18 +403,15 @@ struct RootWorkspaceView: View {
                 .foregroundStyle(.secondary)
 
             Button {
-                newNotebookInitialFolderID = nil
-                showingNewNotebookSheet = true
+                newNotebookRequest = NewNotebookRequest(folderID: store.selectedFolderID)
             } label: {
                 Label("Nuevo cuaderno", systemImage: "plus")
                     .font(.headline)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .contentShape(Capsule())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
             }
-            .buttonStyle(.plain)
-            .liquidGlassCapsule(interactive: true, tint: Color.white.opacity(0.16))
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.ignoresSafeArea())

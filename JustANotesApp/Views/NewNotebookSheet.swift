@@ -27,8 +27,7 @@ struct NewNotebookSheet: View {
                     Picker("Carpeta", selection: $selectedFolderID) {
                         Text("Raíz (sin carpeta)").tag(UUID?.none)
                         ForEach(store.folders.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }) { folder in
-                            Label(folder.name, systemImage: "folder.fill")
-                                .foregroundStyle(folder.color)
+                            Label(folder.name, systemImage: "folder")
                                 .tag(UUID?.some(folder.id))
                         }
                     }
@@ -67,6 +66,8 @@ struct NewNotebookSheet: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .hoverEffect(.highlight)
                             }
                         }
                         .padding(.vertical, 4)

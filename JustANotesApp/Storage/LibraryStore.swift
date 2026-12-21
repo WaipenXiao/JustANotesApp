@@ -20,6 +20,7 @@ final class LibraryStore {
     var openTabIDs: [UUID] = []
     var activeTabID: UUID?
     var expandedFolderIDs: Set<UUID> = []
+    var selectedFolderID: UUID? = nil
     var lastCreatedPaperConfig: PaperConfig?
 
     var defaultNewNotebookPaperConfig: PaperConfig {
@@ -168,6 +169,22 @@ final class LibraryStore {
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
+    /// Counts only final notebooks inside `folderID` (recursively across subfolders; subfolders themselves count as 0).
+    func totalNotebookCount(in folderID: UUID) -> Int {
+        var visited: Set<UUID> = [folderID]
+        var queue: [UUID] = [folderID]
+        var count = 0
+        while !queue.isEmpty {
+            let current = queue.removeFirst()
+            count += notebooks.filter { $0.folderID == current }.count
+            for child in folders where child.parentID == current && !visited.contains(child.id) {
+                visited.insert(child.id)
+                queue.append(child.id)
+            }
+        }
+        return count
+    }
+
     func folder(by id: UUID?) -> FolderItem? {
         guard let id else { return nil }
         return folders.first { $0.id == id }
@@ -270,6 +287,9 @@ final class LibraryStore {
         }
         folders.removeAll { toDeleteFolders.contains($0.id) }
         expandedFolderIDs.subtract(toDeleteFolders)
+        if let selectedFolderID, toDeleteFolders.contains(selectedFolderID) {
+            self.selectedFolderID = nil
+        }
         saveLibraryImmediately()
     }
 

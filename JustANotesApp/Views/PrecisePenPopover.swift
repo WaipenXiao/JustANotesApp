@@ -157,6 +157,8 @@ struct PrecisePenPopover: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .hoverEffect(.highlight)
                     }
                 }
 
@@ -236,6 +238,8 @@ struct PrecisePenPopover: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .hoverEffect(.highlight)
             }
         }
         .padding(16)

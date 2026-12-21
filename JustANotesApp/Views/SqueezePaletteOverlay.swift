@@ -195,6 +195,8 @@ struct SqueezePaletteOverlay: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .contentShape(.hoverEffect, Circle())
+            .hoverEffect(.highlight)
             .disabled(!commandBus.canUndo)
 
         case .redo:
@@ -209,6 +211,8 @@ struct SqueezePaletteOverlay: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .contentShape(.hoverEffect, Circle())
+            .hoverEffect(.highlight)
             .disabled(!commandBus.canRedo)
 
         case .tool(let slot):
@@ -239,6 +243,8 @@ struct SqueezePaletteOverlay: View {
                 .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .contentShape(.hoverEffect, Circle())
+            .hoverEffect(.highlight)
 
         case .more:
             Button {
@@ -252,6 +258,8 @@ struct SqueezePaletteOverlay: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .contentShape(.hoverEffect, Circle())
+            .hoverEffect(.highlight)
         }
     }
 
@@ -311,6 +319,8 @@ struct SqueezePaletteOverlay: View {
                     .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .contentShape(.hoverEffect, Circle())
+                .hoverEffect(.highlight)
                 .offset(x: offsetX, y: offsetY)
             }
         }
